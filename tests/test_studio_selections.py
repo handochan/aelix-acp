@@ -634,6 +634,20 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call("relay-error-unsupported"), CASES["relay-error-unsupported"]["result"])
         self.assertFalse(self.mutations)
 
+    async def test_stale_nonce_cannot_confirm_project_file_creation(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
+        self.confirm = True
+        self.missing_project_file("skill")
+        original = self.global_file.read_bytes()
+        write = asyncio.create_task(self.call("selections-set-skill"))
+        await asyncio.wait_for(self.permission_sent.wait(), 5)
+        card = self.client_frames[-1]
+        self.server.pending[card["id"]].set_result(MANUAL_VECTORS["reply"])
+        self.assertEqual(await write, CASES["project-permission-timeout"]["result"])
+        self.assertEqual(self.calls[-1], CASES["project-permission-timeout"]["nativeReply"])
+        self.assertFalse((self.root / ".aelix/settings.json").exists())
+        self.assertEqual(self.global_file.read_bytes(), original)
+
     async def test_capability_does_not_create_first_mcp_file_or_allow_before_binding_echo(self):
         self.manual = self.server.manual_approval_enabled = True
         self.missing_project_file("skill")

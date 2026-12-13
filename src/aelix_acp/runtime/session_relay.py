@@ -515,6 +515,12 @@ class SessionRelay:
             if operation.uncertain_effect:
                 session.studio_resources.mark_uncertain()
                 outcome = {"status": "unknown"}
+            elif (isinstance(error, profile_reselection.Stopped) and method == "profiles/use"
+                  and operation.original is not None):
+                # Retirement can wake the outer write scope before select()
+                # receives the cancelled card. Preserve its D16 recovery.
+                outcome = {"status": "completed", "result": refusal(
+                    "consent-required", cause="cancelled", recovery=profile_reselection.recovery(operation.original))}
             else:
                 outcome = {"status": "completed", "rpcCode": getattr(error, "code", -32603)}
             if isinstance(error, asyncio.CancelledError):

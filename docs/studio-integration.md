@@ -436,9 +436,10 @@ frames and consumes each answer once.
 The operation holds the candidate or native dialog ID, worker, binding, and
 cancellation generation across the decision. ACP takes the card back on
 Stop received by ACP, matching `$/cancel_request`, replacement, retirement,
-or expiry at 45 seconds. Host also withdraws a card when an operator uses
-idle Stop. A declined, cancelled or unanswered card follows the D16
-refusal or recovery path. ACP rechecks profile operation lifetime at native
+or expiry at 45 seconds. Host #76 withdraws an idle card locally on Stop.
+Without a wire cancellation, the ACP mutation reservation can remain until
+its decision expires, and a follow-on write can return `busy`. A declined,
+cancelled or unanswered card follows the D16 refusal or recovery path. ACP rechecks profile operation lifetime at native
 application, SQLite commit admission, and binding publication. See the wire
 vectors in `tests/fixtures/acp-manual-approval-v1.json`.
 

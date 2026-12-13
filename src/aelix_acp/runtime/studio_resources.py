@@ -573,6 +573,7 @@ class StudioResources:
                 # metadata. Require a checked preview before an interim pick.
                 return refusal("profile-refused")
             if previous and original["name"] == requested["name"] and original != requested:
+                operation.original = original
                 reason = await reselection.approve(operation, previous, candidate)
                 if reason:
                     return refusal("consent-required", cause=reason, recovery=reselection.recovery(original))

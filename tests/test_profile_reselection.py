@@ -613,6 +613,41 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         await self.client.request("session/list", {})
         self.assertEqual(self.calls("agents/use"), [])
 
+    async def test_live_stop_withdraws_card_and_allows_fresh_operation(self):
+        await self.load()
+        before = self.preferences()
+        candidate = self.write_profile(self.project, 1)
+        post = CASES["use-recorded-drift"]["post"]
+        allow = asyncio.Event()
+
+        async def delayed(_):
+            await allow.wait()
+            return "allow-once"
+
+        self.client.permission = delayed
+        params = {"sessionId": self.session, "bindingId": "b-22", "_meta": {MANUAL: {"operation": LIVE_OPERATION}},
+                  "payload": {**post["payload"], "profile": candidate}}
+        pending = asyncio.create_task(self.client.request(post["method"], params))
+        await self.wait_until(lambda: bool(self.client.requests))
+        card = self.client.requests[0]
+        await self.client.request("session/cancel", {"sessionId": self.session})
+        self.assertEqual(await pending, {"accepted": False, "reason": "consent-required", "cause": "cancelled",
+                                         "recovery": {"action": "restore-original-and-reopen", "original": self.old_ref}})
+        await self.wait_until(lambda: any(frame["method"] == "$/cancel_request"
+                                          and frame["params"]["requestId"] == card["id"]
+                                          for frame in self.client.updates))
+        allow.set()
+        self.assertEqual(self.preferences(), before)
+        self.assertEqual(len(self.calls("agents/use")), 1)
+
+        params["_meta"] = {MANUAL: {"operation": str(uuid.uuid4())}}
+        params["payload"]["requestId"] = "019aa123-0001-7000-8000-000000000099"
+        self.client.permission = "allow-once"
+        result = await self.client.request(post["method"], params)
+        self.assertTrue(result["accepted"])
+        self.assertEqual(self.preferences()["agentRef"], candidate)
+        self.assertEqual(len(self.calls("agents/use")), 2)
+
     async def test_unterminated_approval_at_eof_cannot_apply_profile(self):
         self.write_profile(self.project, 1)
 
