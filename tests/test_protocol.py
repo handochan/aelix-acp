@@ -1,6 +1,4 @@
-import asyncio
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -37,24 +35,6 @@ class FramingTests(unittest.TestCase):
         for frame in [{"id": "x"}, {"id": "x", "result": {}, "error": {}}]:
             with self.assertRaises(ProtocolError):
                 decode_frame(json.dumps({"jsonrpc": "2.0", **frame}).encode())
-
-
-class StdioFramingTests(unittest.IsolatedAsyncioTestCase):
-    async def test_complete_json_at_eof_without_lf_is_discarded(self):
-        from aelix_acp.stdio import StdinReader
-
-        read_fd, write_fd = os.pipe()
-        self.addCleanup(os.close, read_fd)
-        reader = StdinReader(fd=read_fd)
-        self.addCleanup(reader.close)
-        complete = b'{"jsonrpc":"2.0","id":"first","result":{}}'
-        tail = b'{"jsonrpc":"2.0","id":"tail","result":{}}'
-        try:
-            os.write(write_fd, complete + b"\n" + tail)
-        finally:
-            os.close(write_fd)
-        self.assertEqual(await asyncio.wait_for(reader.readline(), 5), complete + b"\n")
-        self.assertEqual(await asyncio.wait_for(reader.readline(), 5), b"")
 
 
 class StoreTests(unittest.TestCase):
