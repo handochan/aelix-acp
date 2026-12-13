@@ -316,8 +316,8 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
             "Keep candidate context.",
             "Open ~/private folder/HOME_CANARY.txt",
             'Read "D:/quoted folder/QUOTED_CANARY.txt" and keep this sentence.',
-            "Check https://fictional-user:URL_PASSWORD_CANARY@example.invalid/settings",
-            "Check https://URL_TOKEN_CANARY@example.invalid/settings",
+            "Check https://fictional-user:test'URL_PASSWORD_CANARY@example.invalid/settings",
+            "Check https://test'URL_TOKEN_CANARY@example.invalid/settings",
         ))
         candidate = self.write_profile(self.project, 1, ("\n" + candidate_prompt).encode())
         self.client.permission = "reject-once"

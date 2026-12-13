@@ -33,7 +33,7 @@ REDACTION = re.compile(
     r"""(?:access|refresh|auth)[_ -]?token|authorization)["']?[ \t]*[:=][ \t]*)"""
     r"""|(?P<bearer>\bbearer[ \t]+)"""
     r"|(?P<secret>\b(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{8,}"
-    r"""|\b[a-z][a-z0-9+.-]*://[^\s/?#<>"'`]+@)"""
+    r"""|\b[a-z][a-z0-9+.-]*://[^\s/?#<>"`]+@)"""
     rf"""|(?P<quoted_path>["'`](?={PATH_START}))"""
     rf"""|(?P<line_path>(?<![\w/\\.]){LINE_PATH_START}[^\n]*)"""
     rf"""|(?P<path>(?<![\w:/\\.])/(?!/)[^\s<>\x22\x27]+)"""
