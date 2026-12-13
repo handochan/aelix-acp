@@ -88,13 +88,13 @@ lock errors with a fresh `--rpc-session-lock-errors=<nonce>`. Offer the integer
 `1` in `initialize.clientCapabilities._meta["aelix/sessionLockHolder"]` to receive
 a verified `holder`. ACP sends `null` for unknown holders, adapter leases
 and clients without the offer. Intel Macs (`darwin-x64`) and Windows use the
-generic lock text with a `null` holder in native v0.1.0. Write exclusion
+generic lock text with a `null` holder in native v0.1.1. Write exclusion
 remains active. The Intel attribution fix is tracked in
 [aelix-ai #930](https://github.com/handochan/aelix-ai/issues/930).
 Both flags are reserved in `--aelix-arg` for every ACP launch. Generic
 launches use the existing native refusal text. ACP keeps the native
 transcript path out of structured lock errors.
-[Native control-v1](https://github.com/handochan/aelix-ai/blob/v0.1.0/docs/contracts/control-v1.md#session-lock-errors-on-opted-in-stdio-868-adr-0316)
+[Native control-v1](https://github.com/handochan/aelix-ai/blob/v0.1.1/docs/contracts/control-v1.md#session-lock-errors-on-opted-in-stdio-868-adr-0316)
 
 ### Native provider failures (ACP #64, Host #71)
 
@@ -212,7 +212,7 @@ its content or a terminal result. A valid empty snapshot has
 `totalMessages: 0`; a damaged but readable native path sets `recovered: true`.
 
 The adapter advertises support in `agentCapabilities._meta["aelix/transcript"]`
-as `{"version":1}`. The native `v0.1.0` release includes aelix-ai #655 and offers
+as `{"version":1}`. The native `v0.1.1` release includes aelix-ai #655 and offers
 `transcript/list` on eligible writer-owned CLI-RPC bindings. Host #4 requires
 both the adapter offer and the session capability to apply replay.
 
@@ -507,7 +507,7 @@ Identifiers pass through unchanged when they are nonblank, at most 8,192
 Unicode characters, and contain no slash, backslash, leading drive prefix,
 non-displayable Unicode character, or text flagged by the existing sensitive
 text redaction. The names `.` and `..` and the prefixes `selection:` and
-`readonly:` are reserved. Native v0.1.0 uses reversible hex after
+`readonly:` are reserved. Native v0.1.1 uses reversible hex after
 `readonly:` for display-only keys containing invalid Unicode. Every native
 identifier outside the pass-through rules becomes a binding-scoped
 `selection:<hex>` key. The same key appears in rows, active tool and override

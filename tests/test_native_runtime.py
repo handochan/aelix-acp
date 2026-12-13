@@ -1346,7 +1346,7 @@ def setup(api):
         self.assertIn("configOptions", result)
 
     async def test_studio_managed_worker_and_cli_report_the_contending_writer(self):
-        # v0.1.0's fstatfs ABI omits holder proof on Darwin x86_64 (aelix-ai #930).
+        # The fstatfs ABI can omit holder proof on Darwin x86_64 (aelix-ai #930).
         intel_darwin = sys.platform == "darwin" and platform.machine() == "x86_64"
 
         def assert_holder(actual, kind):
