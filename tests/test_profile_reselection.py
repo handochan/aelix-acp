@@ -352,6 +352,33 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("BACKTICK_CANARY", json.dumps(raw))
         self.assertIn("Keep the next line.", raw["description"])
 
+    async def test_profile_card_redacts_drive_url_collision_and_posix_spaces(self):
+        recorded = {**QUIET, "ref": self.old_ref,
+                    "description": "Read /Users/Fixture Owner/private/POSIX_TAIL.txt",
+                    "promptPreview": "Old [redacted credential]example.invalid/private/LEGACY_WIN_TAIL.txt"}
+        self.original = self.preferences({"agentPreview": recorded})
+        candidate_prompt = dedent("""
+            Open C://team@example.invalid/private/WIN_TAIL.txt
+            Open file://team@example.invalid/private/FILE_URI_TAIL.txt
+            Check ssh://fictional%40user:URL_CANARY@example.invalid/path
+            Use /tmp/another folder/POSIX_PROMPT_TAIL.txt
+            Open "/tmp/short" folder/QUOTED_POSIX_TAIL.txt" and review it.
+            Keep this follow-up.
+        """).strip()
+        candidate = self.write_profile(self.project, 1, ("\n" + candidate_prompt).encode())
+        self.client.permission = "reject-once"
+        await self.assert_load_error("load-drift-reject")
+        raw = self.permission(candidate)
+        for display, text in (("description", raw["description"]), ("diff", json.dumps(raw["differences"]))):
+            for marker in ("WIN_TAIL.txt", "POSIX_TAIL.txt", "FILE_URI_TAIL.txt", "URL_CANARY",
+                           "POSIX_PROMPT_TAIL.txt", "QUOTED_POSIX_TAIL.txt", "LEGACY_WIN_TAIL.txt",
+                           "fictional%40user", "Fixture Owner", "example.invalid/private"):
+                with self.subTest(display=display, marker=marker):
+                    self.assertNotIn(marker, text)
+            self.assertIn("Keep this follow-up.", text)
+            self.assertIn("[redacted path]", text)
+            self.assertIn("[redacted credential]example.invalid/path", text)
+
     async def test_load_recorded_match_without_approval(self):
         await self.load()
         self.assertEqual(len(self.client.requests), CASES["load-recorded-match"]["assert"]["permissionCards"])

@@ -445,13 +445,16 @@ the cancelled operation settles. Until that forwarding is available, ACP's
 A declined, cancelled, or unanswered card follows the D16 refusal or recovery
 path. ACP rechecks profile operation lifetime at native application, SQLite
 commit admission, and binding publication. Profile card descriptions and
-structured differences redact Windows and home paths and URL credentials.
-If a path's end is ambiguous, ACP redacts the rest of that line.
+structured differences redact absolute Windows and POSIX paths, home-relative
+paths, and URL credentials. Drive paths and file URIs take precedence over
+URL user info. If a path's end is ambiguous, ACP redacts the rest of that line.
 
 `tests/fixtures/studio-7-d16-v1.json` covers D16 decision outcomes, display
 differences, recovery, and native effects. The negotiation, card and reply
 wire fragments, including the echoed nonce, are in
-`tests/fixtures/acp-manual-approval-v1.json`.
+`tests/fixtures/acp-manual-approval-v1.json`. Synchronizing the shared D16
+fixture in Studio requires updating its renderer and web-host copies and the
+web-host checksum assertion together. [ACP #72 review](https://github.com/handochan/aelix-acp/issues/72#issuecomment-7679112097)
 
 ### Project selections
 

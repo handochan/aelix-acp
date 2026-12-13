@@ -22,24 +22,23 @@ POLICY_FIELDS = {
 
 MAX_PREVIEW_BYTES = 24 * 1024
 MAX_REDACTION_INPUT = 16384
-# Windows and home paths can contain spaces, apostrophes and backticks.
-# Keep a precise delimiter for double-quoted paths. Otherwise redact
-# through the line when one of these starts in free text.
-UNC_SLASHES = r"(?:(?<!:)|(?<=external:))//(?=[^/\s])"
+# Absolute paths can contain spaces and quote characters. In free text,
+# redact through the line unless a double quote gives an unambiguous end.
+# Treat the slashes of an ordinary URL scheme as part of the URL.
+PATH_COMPONENT = r"(?=[^/\s]|[ \t]+[^\n/]+/)"
+UNC_SLASHES = rf"(?:(?<!:)|(?<=external:))/{{2,}}{PATH_COMPONENT}"
 HOME_PATH = r"(?:~[\w.-]*|\$HOME|\$\{HOME\}|%USERPROFILE%)[\\/]"
-LINE_PATH_START = rf"(?:file://|[a-z]:[\\/]|\\\\|{UNC_SLASHES}|{HOME_PATH})"
-PATH_START = rf"(?:{LINE_PATH_START}|/(?!/))"
+PATH_START = rf"(?:file:/|[a-z]:[\\/]|\\\\|{UNC_SLASHES}|{HOME_PATH}|/{PATH_COMPONENT})"
 REDACTION = re.compile(
     r"""(?ix)(?P<key>(?<!\w)["']?(?:api[_ -]?key|password|passwd|secret|"""
     r"""(?:access|refresh|auth)[_ -]?token|authorization)["']?[ \t]*[:=][ \t]*)"""
     r"""|(?P<bearer>\bbearer[ \t]+)"""
+    rf"""|(?P<quoted_path>"(?={PATH_START}))"""
+    rf"""|(?P<line_path>(?:(?<![\w/\\.]){PATH_START}|['`]{PATH_START})[^\n]*)"""
     r"|(?P<secret>\b(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{8,}"
     r"""|\b[a-z][a-z0-9+.-]*://[^\s/?#<>"`]+@)"""
-    rf"""|(?P<quoted_path>"(?={PATH_START}))"""
-    rf"""|(?P<line_path>(?:(?<![\w/\\.]){LINE_PATH_START}|['`]{PATH_START})[^\n]*)"""
-    rf"""|(?P<path>(?<![\w:/\\.])/(?!/)[^\s<>\x22\x27]+)"""
 )
-LEGACY_PATH_REMAINDER = re.compile(r"\[redacted path\][^\r\n]*")
+LEGACY_REDACTION_REMAINDER = re.compile(r"(\[redacted (?:path|credential)\])[^\r\n]*")
 AUTH_SCHEME = re.compile(r"(?:bearer|basic|token)[ \t]+", re.IGNORECASE)
 SCALAR_END = re.compile(r"""[^\s,;\]}]+""")
 BLOCK = re.compile(r"[|>](?:[+-][1-9]?|[1-9][+-]?)?[ \t]*(?:#[^\n]*)?\n")
@@ -68,6 +67,20 @@ def quoted_end(value, start):
         else:
             index += 1
     return None
+
+
+def quoted_path_end(value, start):
+    end = quoted_end(value, start)
+    if end is None:
+        return None
+    newline = value.find("\n", end)
+    line_end = len(value) if newline < 0 else newline
+    # A raw quote can occur within a POSIX filename. Path text immediately
+    # after the quote, or another quote on the line, makes the end ambiguous.
+    if (value.find('"', end, line_end) >= 0
+            or (end < line_end and not value[end].isspace() and value[end] not in ",.;:!?)]}")):
+        return line_end
+    return end
 
 
 def block_end(value, start, after_header):
@@ -113,9 +126,9 @@ def redact(value, *, stored=False):
         return ""
     value = value.replace("\r\n", "\n").replace("\r", "\n")
     if stored:
-        # A saved marker may still be followed by the suffix of an unquoted
-        # path from an older preview. Its original end is unknown.
-        value = LEGACY_PATH_REMAINDER.sub("[redacted path]", value)
+        # Older previews could leave a path suffix after either marker, since
+        # a drive path with @ could be mistaken for URL user info.
+        value = LEGACY_REDACTION_REMAINDER.sub(r"\1", value)
     pieces = []
     position = 0
     while match := REDACTION.search(value, position):
@@ -124,11 +137,11 @@ def redact(value, *, stored=False):
         if kind in {"key", "bearer"}:
             end = credential_end(value, match)
         elif kind == "quoted_path":
-            end = quoted_end(value, match.start())
+            end = quoted_path_end(value, match.start())
         if end is None:
             return ""  # The extent of this value cannot be established.
         pieces.append(value[position:match.start()])
-        pieces.append("[redacted path]" if kind in {"path", "line_path", "quoted_path"} else "[redacted credential]")
+        pieces.append("[redacted path]" if kind in {"line_path", "quoted_path"} else "[redacted credential]")
         if value[end - 1:end] == "\n":
             pieces.append("\n")
         position = end

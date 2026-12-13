@@ -11,7 +11,7 @@ from unittest.mock import ANY, AsyncMock, patch
 
 from aelix_acp.runtime import session_relay
 from aelix_acp.runtime.profile_refs import (POLICY_FIELDS, file_identity, preview, profile_ref, public_preview,
-                                            safe_preview)
+                                            redact, safe_preview)
 from aelix_acp.server import Server, Session
 from aelix_acp.wire.errors import BackendError, ProtocolError
 
@@ -426,6 +426,24 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertFalse(result["safeForConsent"])
         self.assertNotIn("AUTHORITY_CANARY", json.dumps(result))
+
+    def test_redaction_distinguishes_path_prefixes_from_url_userinfo(self):
+        cases = (
+            ("Read ///private/my files/file.txt", "Read [redacted path]"),
+            ("path:/ private/my files/file.txt", "path:[redacted path]"),
+            ("Open https://example.invalid/public/file.txt", "Open https://example.invalid/public/file.txt"),
+            ("Use git+ssh://fixture%40user:p%40ss@example.invalid/config",
+             "Use [redacted credential]example.invalid/config"),
+            ("Use https://fixture-token@example.invalid/config", "Use [redacted credential]example.invalid/config"),
+            ('Check "file://team@example.invalid/private/file.txt" and continue.',
+             "Check [redacted path] and continue."),
+            (r'Check "/private/part\" with space/file.txt", then continue.',
+             "Check [redacted path], then continue."),
+            ('Pick review / audit without a file.', "Pick review / audit without a file."),
+        )
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(redact(value), expected)
 
     async def test_large_catalog_limit_one_uses_one_native_discovery_pass(self):
         del self.resources.inspect
