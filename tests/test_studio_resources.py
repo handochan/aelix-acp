@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import ANY, AsyncMock, patch
 
 from aelix_acp.runtime import session_relay
-from aelix_acp.runtime.profile_refs import POLICY_FIELDS, file_identity, preview, profile_ref, public_preview
+from aelix_acp.runtime.profile_refs import (POLICY_FIELDS, file_identity, preview, profile_ref, public_preview,
+                                            safe_preview)
 from aelix_acp.server import Server, Session
 from aelix_acp.wire.errors import BackendError, ProtocolError
 
@@ -105,7 +106,7 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fixture_hash_and_profile_ref_vectors(self):
         self.assertEqual(hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
-                         "c5341c0d677faa21ba8294ec3350edabc3a15942889529df4e8c6b4a00f53627")
+                         "a35b7a631f9441701f5211d2dd503c6d19e1a00ee49547b8be133e999b4f46c2")
         self.assertEqual(len(CASES), 137)
         for vector in CASES["profile-ref"]["vectors"]:
             ref = vector["ref"]
@@ -409,6 +410,22 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("keep this.", result["promptPreview"])
                 else:
                     self.assertEqual(result["promptPreview"], "")
+
+    async def test_path_like_authority_fields_are_redacted_and_withhold_consent(self):
+        result = safe_preview({
+            **QUIET,
+            "provider": r"path:C:\AUTHORITY_CANARY folder\provider",
+            "model": "https://AUTHORITY_CANARY@example.invalid/model",
+            "tools": ["//server/AUTHORITY_CANARY share/tool"],
+            "skills": ["external://server/AUTHORITY_CANARY share/skill"],
+            "policy": {**QUIET["policy"],
+                       "excludeTools": [r"\\?\C:\AUTHORITY_CANARY folder\tool"],
+                       "extensions": [r"%USERPROFILE%\AUTHORITY_CANARY folder\ext"],
+                       "thinking": "file:///private/AUTHORITY_CANARY folder/policy",
+                       "agents": ["~operator/AUTHORITY_CANARY folder/agent"]},
+        })
+        self.assertFalse(result["safeForConsent"])
+        self.assertNotIn("AUTHORITY_CANARY", json.dumps(result))
 
     async def test_large_catalog_limit_one_uses_one_native_discovery_pass(self):
         del self.resources.inspect

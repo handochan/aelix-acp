@@ -27,6 +27,11 @@
     {"optionId": "allow-once", "kind": "allow_once"},
     {"optionId": "reject-once", "kind": "reject_once"}
   ],
+  "withdraw": {
+    "jsonrpc": "2.0",
+    "method": "$/cancel_request",
+    "params": {"requestId": "perm-02"}
+  },
   "reply": {
     "outcome": {"outcome": "selected", "optionId": "allow-once"},
     "_meta": {"aelix/manualApproval": {"nonce": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}

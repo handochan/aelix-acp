@@ -249,7 +249,6 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         cards = [request for request in self.client.requests if request["method"] == "session/request_permission"]
         self.assertEqual(len(cards), 1)
         params = cards[0]["params"]
-        expected = CASES["load-drift-open"]["acpToClient"]["params"]
         self.assertIsInstance(cards[0]["id"], str)
         self.assertTrue(0 < len(cards[0]["id"].encode()) <= 128)
         manual = params["_meta"][MANUAL]
@@ -257,8 +256,8 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({key: value for key, value in manual.items() if key != "nonce"},
                          {**MANUAL_VECTORS["loadCard"], "operation": operation})
         self.assertEqual(params["sessionId"], self.session)
-        self.assertEqual([item["kind"] for item in params["options"]], [item["kind"] for item in expected["options"]])
-        self.assertEqual([item["optionId"] for item in params["options"]], [item["optionId"] for item in expected["options"]])
+        self.assertEqual([{key: item[key] for key in ("optionId", "kind")} for item in params["options"]],
+                         MANUAL_VECTORS["choices"])
         raw = params["toolCall"]["rawInput"]
         self.assertEqual(raw["recorded"], self.old_ref)
         self.assertEqual(raw["candidate"], candidate)
@@ -292,7 +291,7 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         example = CASES["load-drift-allow"]
         self.assertEqual(result["_meta"][META], example["loadSuccessFragment"]["result"]["_meta"][META])
         raw = self.permission(candidate)
-        expected_diff = CASES["load-drift-open"]["acpToClient"]["params"]["toolCall"]["rawInput"]["differences"]
+        expected_diff = CASES["load-drift-open"]["differences"]
         self.assertEqual(raw["differences"], [expected_diff[0], {"field": "revision", "before": self.old_ref["revision"],
                                                                "after": candidate["revision"]}, expected_diff[2]])
         stored = self.preferences()
@@ -303,6 +302,40 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls("agents/use"), [{"name": "quiet", "expectedProfile": candidate}])
         self.assertEqual(self.calls("tools/set_active"), [{"names": []}])
         self.assertEqual(self.calls("prompt"), [])
+
+    async def test_profile_card_redacts_paths_and_url_credentials(self):
+        recorded = {**QUIET, "ref": self.old_ref,
+                    "description": "Read //server/share/config/UNC_CANARY.json",
+                    "promptPreview": "Old [redacted path] PERSISTED_TAIL/settings.json\nKeep recorded context."}
+        self.original = self.preferences({"agentPreview": recorded})
+        candidate_prompt = "\n".join((
+            "Read //server/share with spaces/FORWARD_UNC_CANARY.txt",
+            r"Open \\server\private share\BACKSLASH_UNC_CANARY.txt",
+            r"Open C:\private folder\DRIVE_CANARY.txt",
+            r"Review \\?\UNC\server\private share\VERBATIM_CANARY.txt",
+            "Keep candidate context.",
+            "Open ~/private folder/HOME_CANARY.txt",
+            'Read "D:/quoted folder/QUOTED_CANARY.txt" and keep this sentence.',
+            "Check https://fictional-user:URL_PASSWORD_CANARY@example.invalid/settings",
+            "Check https://URL_TOKEN_CANARY@example.invalid/settings",
+        ))
+        candidate = self.write_profile(self.project, 1, ("\n" + candidate_prompt).encode())
+        self.client.permission = "reject-once"
+        await self.assert_load_error("load-drift-reject")
+        raw = self.permission(candidate)
+        fields = {item["field"]: item for item in raw["differences"]}
+        for display in (raw["description"], json.dumps(raw["differences"])):
+            self.assertNotIn("//server/share/config/UNC_CANARY.json", display)
+            for canary in ("server/share", "UNC_CANARY", "DRIVE_CANARY", "VERBATIM_CANARY", "HOME_CANARY",
+                           "QUOTED_CANARY", "fictional-user", "URL_PASSWORD_CANARY", "URL_TOKEN_CANARY",
+                           "PERSISTED_TAIL", "private folder", "private share", "with spaces"):
+                with self.subTest(canary=canary):
+                    self.assertNotIn(canary, display)
+            self.assertIn("[redacted path]", display)
+            self.assertIn("[redacted credential]", display)
+        self.assertIn("Keep recorded context.", fields["promptPreview"]["before"])
+        self.assertIn("Keep candidate context.", fields["promptPreview"]["after"])
+        self.assertIn("and keep this sentence.", fields["promptPreview"]["after"])
 
     async def test_load_recorded_match_without_approval(self):
         await self.load()
@@ -327,7 +360,7 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
                 await self.assert_load_error(case)
                 self.permission(candidate)
                 self.assertEqual(len(self.calls("agents/use")), CASES[case]["assert"]["nativeUseCalls"])
-        cancelled = CASES["load-drift-silence"]["withdraw"]
+        cancelled = MANUAL_VECTORS["withdraw"]
         await self.wait_until(lambda: any(message["method"] == cancelled["method"] and
                               message["params"]["requestId"] == self.client.requests[0]["id"]
                               for message in self.client.updates))

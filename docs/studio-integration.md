@@ -434,14 +434,24 @@ reply must match the pending RPC ID and echo the nonce in
 frames and consumes each answer once.
 
 The operation holds the candidate or native dialog ID, worker, binding, and
-cancellation generation across the decision. ACP takes the card back on
-Stop received by ACP, matching `$/cancel_request`, replacement, retirement,
-or expiry at 45 seconds. Host #76 withdraws an idle card locally on Stop.
-Without a wire cancellation, the ACP mutation reservation can remain until
-its decision expires, and a follow-on write can return `busy`. A declined,
-cancelled or unanswered card follows the D16 refusal or recovery path. ACP rechecks profile operation lifetime at native
-application, SQLite commit admission, and binding publication. See the wire
-vectors in `tests/fixtures/acp-manual-approval-v1.json`.
+cancellation generation across the decision. ACP withdraws the card on Stop,
+a matching `$/cancel_request`, replacement, retirement, or expiry. When idle
+Stop drops a card, Host is expected to forward a generation-fenced
+`session/cancel` to the surviving ACP binding and order the next write after
+the cancelled operation settles. Until that forwarding is available, ACP's
+45-second fallback bounds the approval wait. A follow-on write can return
+`busy` during that wait or native refusal cleanup. [Host PR #87](https://github.com/handochan/aelix-studio-host/pull/87)
+
+A declined, cancelled, or unanswered card follows the D16 refusal or recovery
+path. ACP rechecks profile operation lifetime at native application, SQLite
+commit admission, and binding publication. Profile card descriptions and
+structured differences redact Windows and home paths and URL credentials.
+If an unquoted path's end is ambiguous, ACP redacts the rest of that line.
+
+`tests/fixtures/studio-7-d16-v1.json` covers D16 decision outcomes, display
+differences, recovery, and native effects. The negotiation, card and reply
+wire fragments, including the echoed nonce, are in
+`tests/fixtures/acp-manual-approval-v1.json`.
 
 ### Project selections
 

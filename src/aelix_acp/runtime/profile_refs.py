@@ -22,16 +22,23 @@ POLICY_FIELDS = {
 
 MAX_PREVIEW_BYTES = 24 * 1024
 MAX_REDACTION_INPUT = 16384
-PATH_START = r"(?:file://|[a-z]:[\\/]|\\\\|/(?!/))"
+# Unquoted Windows and home paths may contain spaces. A line ending is the
+# only reliable delimiter in free text when the path has no closing quote.
+UNC_SLASHES = r"(?:(?<!:)|(?<=external:))//(?=[^/\s])"
+HOME_PATH = r"(?:~[\w.-]*|\$HOME|\$\{HOME\}|%USERPROFILE%)[\\/]"
+LINE_PATH_START = rf"(?:file://|[a-z]:[\\/]|\\\\|{UNC_SLASHES}|{HOME_PATH})"
+PATH_START = rf"(?:{LINE_PATH_START}|/(?!/))"
 REDACTION = re.compile(
     r"""(?ix)(?P<key>(?<!\w)["']?(?:api[_ -]?key|password|passwd|secret|"""
     r"""(?:access|refresh|auth)[_ -]?token|authorization)["']?[ \t]*[:=][ \t]*)"""
     r"""|(?P<bearer>\bbearer[ \t]+)"""
     r"|(?P<secret>\b(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{8,}"
-    r"|\bhttps?://[^\s/]+:[^\s/@]+@)"
-    r"""|(?P<quoted_path>["'](?=""" + PATH_START + r"))"
-    r"""|(?P<path>(?<![\w:/\\.])""" + PATH_START + r"""[^\s<>\x22\x27]+)"""
+    r"""|\b[a-z][a-z0-9+.-]*://[^\s/?#<>"'`]+@)"""
+    rf"""|(?P<quoted_path>["'`](?={PATH_START}))"""
+    rf"""|(?P<line_path>(?<![\w/\\.]){LINE_PATH_START}[^\n]*)"""
+    rf"""|(?P<path>(?<![\w:/\\.])/(?!/)[^\s<>\x22\x27]+)"""
 )
+LEGACY_PATH_REMAINDER = re.compile(r"\[redacted path\][^\r\n]*")
 AUTH_SCHEME = re.compile(r"(?:bearer|basic|token)[ \t]+", re.IGNORECASE)
 SCALAR_END = re.compile(r"""[^\s,;\]}]+""")
 BLOCK = re.compile(r"[|>](?:[+-][1-9]?|[1-9][+-]?)?[ \t]*(?:#[^\n]*)?\n")
@@ -99,11 +106,15 @@ def credential_end(value, match):
     return scalar.end() if scalar else start
 
 
-def redact(value):
+def redact(value, *, stored=False):
     # Work on complete spans before applying any display-length cutoff.
     if len(value) > MAX_REDACTION_INPUT:
         return ""
     value = value.replace("\r\n", "\n").replace("\r", "\n")
+    if stored:
+        # A saved marker may still be followed by the suffix of an unquoted
+        # path from an older preview. Its original end is unknown.
+        value = LEGACY_PATH_REMAINDER.sub("[redacted path]", value)
     pieces = []
     position = 0
     while match := REDACTION.search(value, position):
@@ -116,17 +127,17 @@ def redact(value):
         if end is None:
             return ""  # The extent of this value cannot be established.
         pieces.append(value[position:match.start()])
-        pieces.append("[redacted path]" if kind in {"path", "quoted_path"} else "[redacted credential]")
+        pieces.append("[redacted path]" if kind in {"path", "line_path", "quoted_path"} else "[redacted credential]")
         if value[end - 1:end] == "\n":
             pieces.append("\n")
         position = end
     return "".join(pieces) + value[position:]
 
 
-def catalog_description(value):
+def catalog_description(value, *, stored=False):
     if not isinstance(value, str):
         raise ValueError("Invalid profile description")
-    return display_text(redact(value))[:1024]
+    return display_text(redact(value, stored=stored))[:1024]
 
 
 def display_text(value, *, multiline=False):
@@ -304,7 +315,7 @@ def public_preview(value):
             "policy": {field: value["policy"][field] for field in POLICY_FIELDS}}
 
 
-def safe_preview(value):
+def safe_preview(value, *, stored=False):
     """Whitelist, redact and bound the same representation for cards and SQLite."""
     result = public_preview(value)
     if value.get("omittedPromptDigest"):
@@ -318,7 +329,7 @@ def safe_preview(value):
                 raise DisplayTooLarge()
             return [authority(entry) for entry in item]
         if isinstance(item, str):
-            filtered = redact(item)[:512]
+            filtered = redact(item, stored=stored)[:512]
             safe = safe and filtered == item
             return filtered
         return item
@@ -327,9 +338,9 @@ def safe_preview(value):
         result[field] = authority(result[field])
     for field, item in result["policy"].items():
         result["policy"][field] = authority(item)
-    result["description"] = catalog_description(result["description"])
+    result["description"] = catalog_description(result["description"], stored=stored)
     old_prompt = result["promptPreview"]
-    result["promptPreview"] = display_text(redact(old_prompt), multiline=True)[:512]
+    result["promptPreview"] = display_text(redact(old_prompt, stored=stored), multiline=True)[:512]
     if old_prompt and not result["promptPreview"]:
         safe = False
     if not safe:

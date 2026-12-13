@@ -153,8 +153,7 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.writes = {kind: self.write_result("selections-set-" + kind) for kind in LIST_CASES}
         self.server.send = self.send
         self.client_frames = []
-        self.native_confirm = {**CASES["project-file-consent"]["nativeConfirm"],
-                               "title": studio_selections.CREATE_TITLE, "message": studio_selections.CREATE_HINT}
+        self.native_confirm = CASES["project-file-consent"]["nativeConfirm"].copy()
         self.selection_frame = None
         self.permission_sent = asyncio.Event()
         self.permission_outcome = None
@@ -596,8 +595,7 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
                                       "project-permission-cancel", "project-permission-timeout"), start=1):
             with self.subTest(case=case):
                 vector = CASES[case]
-                self.permission_outcome = (fixture["reply"]["result"]["outcome"] if index == 1
-                                           else vector["permissionOutcome"])
+                self.permission_outcome = vector["permissionOutcome"]
                 payload = {**fixture["post"]["payload"], "requestId": f"019aa123-0001-7000-8000-{index:012d}"}
                 timeout = 0.1 if self.permission_outcome is None else 45
                 self.missing_project_file("skill")

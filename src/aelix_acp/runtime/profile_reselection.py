@@ -112,7 +112,7 @@ def recorded_profile(preferences):
     if not valid_preview(preview, ref):
         raise load_error("invalid-record", ref)
     try:
-        return safe_preview(preview)
+        return safe_preview(preview, stored=True)
     except DisplayTooLarge:
         raise load_error("invalid-record", ref) from None
 
