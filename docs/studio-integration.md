@@ -404,15 +404,43 @@ preferences. The native call can already have changed runtime or history
 state. A file change from A to B and back to A can pass both checks while B is
 applied. [Native guard request](https://github.com/handochan/aelix-ai/issues/925)
 
-ACP binds drift approval to the pending or live binding, worker, operation,
-and cancellation generation. Drift approval remains disabled pending the
-authenticated, binding-bound confirmation signal in Host #76. Until it
-lands, ACP returns recovery before applying a changed recorded profile.
-Host #76 must tie the candidate and manual confirmation to the live or
-opening binding generation and withdraw pending cards on retirement, Stop,
-or ACP withdrawal. The adapter rechecks operation lifetime after native
-apply, at SQLite commit admission, and before publishing the binding.
-[Host #76](https://github.com/handochan/aelix-studio-host/issues/76)
+### Studio manual approval v1
+
+The protected Studio relay offers `"aelix/manualApproval":{"version":1}`
+in `initialize.params.clientCapabilities._meta` on its validated standalone
+`builtin-aelix` connection. ACP acknowledges the same value in
+`agentCapabilities._meta` when H1 is also negotiated. Consent requires this
+handshake on the current connection. Without it, profile drift returns
+recovery and first-file creation returns `consent-required` with
+`cause:"unanswered"`. The connection's authority ends on disconnect.
+[ACP #72 wire contract](https://github.com/handochan/aelix-acp/issues/72#issuecomment-7177157156) ·
+[Host #76 trust decision](https://github.com/handochan/aelix-studio-host/issues/76#issuecomment-7176860013)
+
+During opening `session/load`, ACP can issue the profile card for the
+requested session and provisional H1 binding before returning the echo. The
+card uses `operation:"load"` and `purpose:"profile-reselection"`. Live
+`_aelix/session/profiles/use` and `_aelix/session/selections/set` can issue a
+card after the binding echo. They use the opaque operation ID from
+`params._meta["aelix/manualApproval"].operation` and the corresponding purpose
+`profile-reselection` or `project-file-create`.
+
+Each card is a `session/request_permission` request of at most 64 KiB with a
+fresh string RPC ID, two one-shot choices (`allow-once` and `reject-once`),
+and a description in `toolCall.rawInput.description`. The card's
+`params._meta["aelix/manualApproval"]` contains `bindingId`, `operation`,
+`purpose`, and a 64-character lowercase hexadecimal `nonce`. The selected
+reply must match the pending RPC ID and echo the nonce in
+`result._meta["aelix/manualApproval"].nonce`. ACP accepts LF-terminated
+frames and consumes each answer once.
+
+The operation holds the candidate or native dialog ID, worker, binding, and
+cancellation generation across the decision. ACP takes the card back on
+Stop received by ACP, matching `$/cancel_request`, replacement, retirement,
+or expiry at 45 seconds. Host also withdraws a card when an operator uses
+idle Stop. A declined, cancelled or unanswered card follows the D16
+refusal or recovery path. ACP rechecks profile operation lifetime at native
+application, SQLite commit admission, and binding publication. See the wire
+vectors in `tests/fixtures/acp-manual-approval-v1.json`.
 
 ### Project selections
 
@@ -499,15 +527,14 @@ Beta allows project writes with this residual risk.
 [Native target guard](https://github.com/handochan/aelix-ai/issues/927) ·
 [Beta decision](https://github.com/handochan/aelix-studio/issues/7#issuecomment-7176049795)
 
-First-time creation of `.aelix/settings.json` uses one standard
-`session/request_permission` card tied to the native confirm ID, operation,
-worker, binding, and cancellation generation. The approval path is disabled
-pending Host #76's authenticated, binding-bound manual confirmation signal.
-Until then, an edit requiring creation returns `consent-required` with
-`cause:"unanswered"` before dispatching a native save. Existing project files
-remain editable. The approval path offers allow once and reject once, with
-withdrawal on Stop, retirement, or 45-second expiry. Project trust is checked
-separately. [Host #76](https://github.com/handochan/aelix-studio-host/issues/76)
+First-time creation of `.aelix/settings.json` requires an Ask session,
+the negotiated manual approval capability, and a live operation ID.
+ACP validates the native confirmation before showing the one-shot card.
+It verifies the target and the dialog's lifetime again before replying to
+native, then runs the normal save readback. An unanswered first-file request
+without the capability returns `consent-required` before native dispatch.
+Existing project files remain editable through the same selection API.
+Project trust is checked separately.
 
 For tools and skills, native saves `defaultTools` or `skills` in
 `.aelix/settings.json`. The effect is `next_request`. A confirmed save can

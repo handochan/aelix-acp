@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import uuid
 import unittest
 
 from aelix_acp.runtime.profile_reselection import APPROVAL_SECONDS
@@ -15,6 +16,9 @@ from support import AcpClient
 from test_session_relay import initialize_offer, META
 from test_studio_resources import CASES, QUIET
 
+MANUAL = "aelix/manualApproval"
+MANUAL_VECTORS = json.loads((Path(__file__).parent / "fixtures/acp-manual-approval-v1.json").read_text())
+LIVE_OPERATION = "74ce19ba-f1bb-4113-86bd-53fee441d007"
 MANUAL_APPROVAL_ENV = "AELIX_ACP_STUDIO_MANUAL_PROFILE_APPROVAL"
 
 GUARDED_CHILD = r'''
@@ -194,14 +198,15 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.session = (await self.client.request("session/new", self.open_params("b-21")))["sessionId"]
         self.original = self.write_record()
 
-    async def start_client(self, *, manual=True, inherited_flag=False):
-        # Exercise future authenticated-host behavior only inside the fixture
-        # process. The adapter itself has no configuration that grants it.
-        fixture_hook = "r.host_verified_manual_approval=lambda operation: True;" if manual else ""
-        entry = "from aelix_acp.runtime import profile_reselection as r;r.APPROVAL_SECONDS=1.5;" + fixture_hook
-        entry += PUBLICATION_GATES
+    async def start_client(self, *, manual=True, inherited_flag=False, offer=None, relay=True):
+        capabilities = initialize_offer()["clientCapabilities"]
+        if not relay:
+            capabilities["_meta"].pop(META)
+        if manual:
+            capabilities["_meta"][MANUAL] = MANUAL_VECTORS["offer"] if offer is None else offer
+        entry = "from aelix_acp.runtime import profile_reselection as r;r.APPROVAL_SECONDS=1.5;" + PUBLICATION_GATES
         client = await AcpClient.start(
-            self.root, sys.executable, prefix=[str(self.script)], capabilities=initialize_offer()["clientCapabilities"],
+            self.root, sys.executable, prefix=[str(self.script)], capabilities=capabilities,
             extra_env={MANUAL_APPROVAL_ENV: "1"} if inherited_flag else None,
             entry=("-c", entry), adapter_args=("--max-sessions", "1"),
         )
@@ -240,11 +245,17 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         return [data for method, data in map(json.loads, (self.root / "worker.jsonl").read_text().splitlines())
                 if method == name]
 
-    def permission(self, candidate, example="load-drift-open"):
+    def permission(self, candidate, *, operation="load"):
         cards = [request for request in self.client.requests if request["method"] == "session/request_permission"]
         self.assertEqual(len(cards), 1)
         params = cards[0]["params"]
-        expected = CASES[example]["acpToClient"]["params"]
+        expected = CASES["load-drift-open"]["acpToClient"]["params"]
+        self.assertIsInstance(cards[0]["id"], str)
+        self.assertTrue(0 < len(cards[0]["id"].encode()) <= 128)
+        manual = params["_meta"][MANUAL]
+        self.assertRegex(manual["nonce"], r"^[0-9a-f]{64}$")
+        self.assertEqual({key: value for key, value in manual.items() if key != "nonce"},
+                         {**MANUAL_VECTORS["loadCard"], "operation": operation})
         self.assertEqual(params["sessionId"], self.session)
         self.assertEqual([item["kind"] for item in params["options"]], [item["kind"] for item in expected["options"]])
         self.assertEqual([item["optionId"] for item in params["options"]], [item["optionId"] for item in expected["options"]])
@@ -271,6 +282,7 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         return actual
 
     async def test_load_allow_preserves_yolo_and_explicit_empty_override(self):
+        self.assertEqual(self.client.initialize_result["agentCapabilities"]["_meta"].get(MANUAL), MANUAL_VECTORS["ack"])
         candidate = self.write_profile(self.project, 1)
         async def allow(_):
             self.assertEqual(len(self.calls("agents/use")), CASES["load-drift-open"]["assert"]["nativeUseCallsBeforeAnswer"])
@@ -360,7 +372,9 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         # The successful load changed the live binding to b-22.
         for case, picked in (("use-stale-preview", self.old_ref), ("use-recorded-drift", candidate)):
             post = CASES[case]["post"]
-            params = {"sessionId": self.session, "bindingId": "b-22", "payload": {**post["payload"], "profile": picked}}
+            params = {"sessionId": self.session, "bindingId": "b-22",
+                      "_meta": {MANUAL: {"operation": LIVE_OPERATION}},
+                      "payload": {**post["payload"], "profile": picked}}
             first, replay = await asyncio.gather(*(self.client.request(post["method"], params) for _ in range(2)))
             self.assertEqual(first, replay)
             expected = CASES[case]["result"]
@@ -372,7 +386,7 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(self.client.requests)
             else:
                 self.assertEqual(first, {**expected, "activeRef": candidate})
-        self.permission(candidate)
+        self.permission(candidate, operation=LIVE_OPERATION)
         self.assertEqual(self.preferences()["agentRef"], candidate)
         self.assertIsNone(self.preferences()["activeTools"])
         self.assertEqual(len(self.calls("agents/use")), 2)
@@ -391,7 +405,8 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
                 self.client.requests.clear()
                 self.client.permission = answer
                 result = await self.client.request(post["method"], {
-                    "sessionId": self.session, "bindingId": "b-22", "payload": {
+                    "sessionId": self.session, "bindingId": "b-22",
+                    "_meta": {MANUAL: {"operation": LIVE_OPERATION}}, "payload": {
                         "profile": candidate, "requestId": f"019aa123-0001-7000-8000-{number:012x}",
                     },
                 })
@@ -405,7 +420,7 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result["candidate"], self.replacement_ref)
                     self.assertEqual([row["field"] for row in result["differences"]],
                                      [row["field"] for row in expected["differences"]])
-                self.permission(candidate)
+                self.permission(candidate, operation=LIVE_OPERATION)
                 self.assertEqual(self.preferences(), original)
         self.assertEqual(len(self.calls("profile-applied")), 1)
         self.assertEqual(self.calls("prompt"), [])
@@ -511,6 +526,113 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.client.requests)
         self.assertEqual(self.calls("agents/use"), [])
 
+    async def test_invalid_offers_and_offer_without_h1_leave_profile_drift_gated(self):
+        self.write_profile(self.project, 1)
+        for offer, relay in (({"version": True}, True), ({"version": 1.0}, True),
+                             ({"version": 2}, True), ({"version": 1}, False)):
+            with self.subTest(offer=offer, relay=relay):
+                await self.client.close()
+                self.client = await self.start_client(offer=offer, relay=relay)
+                self.assertNotIn(MANUAL, self.client.initialize_result["agentCapabilities"]["_meta"])
+                await self.assert_load_error("load-drift-silence")
+                self.assertFalse(self.client.requests)
+
+    async def test_live_reselection_without_operation_recovers_without_card(self):
+        await self.load()
+        candidate = self.write_profile(self.project, 1)
+        post = CASES["use-recorded-drift"]["post"]
+        before = self.preferences()
+        result = await self.client.request(post["method"], {
+            "sessionId": self.session, "bindingId": "b-22",
+            "payload": {**post["payload"], "profile": candidate},
+        })
+        self.assertEqual(result["cause"], "unanswered")
+        self.assertFalse(self.client.requests)
+        self.assertEqual(self.preferences(), before)
+        self.assertEqual(len(self.calls("agents/use")), 1)
+
+    async def test_malformed_and_replayed_replies_cannot_authorize_a_new_load(self):
+        self.write_profile(self.project, 1)
+        hold = asyncio.Event()
+
+        async def wait(_):
+            await hold.wait()
+
+        self.client.permission = wait
+        previous_nonce = None
+        for fault in ("missing-nonce", "replay", "duplicate-nonce", "extra-choice"):
+            with self.subTest(fault=fault):
+                self.client.requests.clear()
+                loading = asyncio.create_task(self.assert_load_error("load-drift-silence"))
+                await self.wait_until(lambda: bool(self.client.requests))
+                card = self.client.requests[0]
+                nonce = card["params"]["_meta"][MANUAL]["nonce"]
+                self.assertNotEqual(nonce, previous_nonce)
+                result = json.loads(json.dumps(MANUAL_VECTORS["reply"]))
+                result["_meta"][MANUAL]["nonce"] = nonce
+                reply = {"jsonrpc": "2.0", "id": card["id"], "result": result}
+                if fault == "missing-nonce":
+                    result.pop("_meta")
+                elif fault == "replay":
+                    result["_meta"][MANUAL]["nonce"] = previous_nonce
+                elif fault == "extra-choice":
+                    result["outcome"]["optionId"] = "allow-always"
+                if fault == "duplicate-nonce":
+                    raw = json.dumps(reply).replace(f'"nonce": "{nonce}"', f'"nonce": "wrong", "nonce": "{nonce}"')
+                    self.client.process.stdin.write((raw + "\n").encode())
+                    await self.client.process.stdin.drain()
+                else:
+                    await self.client.send(reply)
+                await loading
+                previous_nonce = nonce
+        self.assertEqual(self.calls("agents/use"), [])
+
+    async def test_matching_permission_cancel_withdraws_and_refuses_late_reply(self):
+        self.write_profile(self.project, 1)
+        allow = asyncio.Event()
+
+        async def delayed(_):
+            await allow.wait()
+            return "allow-once"
+
+        self.client.permission = delayed
+        loading = asyncio.create_task(self.assert_load_error("load-drift-cancel"))
+        await self.wait_until(lambda: bool(self.client.requests))
+        card = self.client.requests[0]
+        await self.client.send({"jsonrpc": "2.0", "method": "$/cancel_request",
+                                "params": {"requestId": str(uuid.uuid4())}})
+        await self.client.request("session/list", {})
+        self.assertFalse(loading.done())
+        await self.client.send({"jsonrpc": "2.0", "method": "$/cancel_request",
+                                "params": {"requestId": card["id"]}})
+        await loading
+        await self.wait_until(lambda: any(frame["method"] == "$/cancel_request"
+                                          and frame["params"]["requestId"] == card["id"]
+                                          for frame in self.client.updates))
+        allow.set()
+        await self.client.request("session/list", {})
+        self.assertEqual(self.calls("agents/use"), [])
+
+    async def test_unterminated_approval_at_eof_cannot_apply_profile(self):
+        self.write_profile(self.project, 1)
+
+        async def no_reply(_):
+            await asyncio.Future()
+
+        self.client.permission = no_reply
+        loading = asyncio.create_task(self.load())
+        await self.wait_until(lambda: bool(self.client.requests))
+        card = self.client.requests[0]
+        result = self.client.permission_result(card, "allow-once")
+        self.client.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": card["id"], "result": result}).encode())
+        await self.client.process.stdin.drain()
+        self.client.process.stdin.close()
+        with self.assertRaises(RuntimeError):
+            await loading
+        await asyncio.wait_for(self.client.process.wait(), 10)
+        self.assertEqual(self.calls("agents/use"), [])
+        self.assertEqual(self.preferences(), self.original)
+
     async def retire_paused_apply(self, pending, *, busy_message):
         paused = self.root / "pause-apply"
         try:
@@ -541,8 +663,8 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         (self.root / "pause-apply").touch()
         post = CASES["use-recorded-drift"]["post"]
         pending = asyncio.create_task(self.client.request(post["method"], {
-            "sessionId": self.session, "bindingId": "b-22", "payload": {
-                **post["payload"], "profile": candidate,
+            "sessionId": self.session, "bindingId": "b-22", "_meta": {MANUAL: {"operation": LIVE_OPERATION}},
+            "payload": {**post["payload"], "profile": candidate,
             },
         }))
         with self.assertRaises(RuntimeError) as failure:

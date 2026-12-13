@@ -44,8 +44,10 @@ class NativeProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.profile.write_bytes(raw)
         identity_bytes = ("studio-profile/1\0user\0" + self.profile.as_uri() + "\0").encode() + raw
         self.ref = {**QUIET["ref"], "revision": "sha256:" + hashlib.sha256(identity_bytes).hexdigest()}
+        capabilities = initialize_offer()["clientCapabilities"]
+        capabilities["_meta"]["aelix/manualApproval"] = {"version": 1}
         self.client = await AcpClient.start(self.root, EXECUTABLE, entry=("-c", OBSERVE_NATIVE),
-                                            capabilities=initialize_offer()["clientCapabilities"])
+                                            capabilities=capabilities)
         self.addAsyncCleanup(self.client.close)
         self.binding = "b-21"
         self.session = (await self.client.request("session/new", self.open_params()))["sessionId"]
@@ -124,3 +126,29 @@ class NativeProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls().count("agents/use"), 1)
         self.assertNotIn("prompt", self.calls())
         self.assertFalse(self.client.requests)
+
+    async def test_native_drift_reject_then_allow_once(self):
+        await self.client.request("session/close", {"sessionId": self.session})
+        self.preferences({**CASES["load-drift-open"]["stored"], "agentRef": self.ref,
+                          "agentPreview": {**QUIET, "ref": self.ref}})
+        previous = self.preferences()
+        self.profile.write_bytes(self.profile.read_bytes() + b"\nChanged profile instructions.\n")
+        self.binding = "b-drift-reject"
+        self.client.permission = "reject-once"
+        with self.assertRaises(RuntimeError) as failure:
+            await self.client.request("session/load", {**self.open_params(), "sessionId": self.session})
+        self.assertEqual(json.loads(str(failure.exception))["data"]["reason"], "declined")
+        self.assertEqual(self.preferences(), previous)
+        self.assertNotIn("agents/use", self.calls())
+
+        self.binding = "b-drift-allow"
+        self.client.permission = "allow-once"
+        result = await self.client.request("session/load", {**self.open_params(), "sessionId": self.session})
+        self.assertEqual(result["_meta"][META], {"bindingId": self.binding})
+        rejected, allowed = (card["params"] for card in self.client.requests)
+        candidate = allowed["toolCall"]["rawInput"]["candidate"]
+        self.assertEqual(self.preferences()["agentRef"], candidate)
+        self.assertEqual(self.preferences()["activeTools"], [])
+        self.assertEqual(self.calls().count("agents/use"), 1)
+        self.assertNotEqual(rejected["_meta"]["aelix/manualApproval"]["nonce"],
+                            allowed["_meta"]["aelix/manualApproval"]["nonce"])

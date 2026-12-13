@@ -8,16 +8,16 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import uuid
 
 from support import AcpClient
 from test_session_relay import META, initialize_offer, request_id
 
 EXECUTABLE = os.environ.get("AELIX_ACP_TEST_AELIX")
-VERIFIED_APPROVAL = """
+SHORT_APPROVAL = """
 from aelix_acp.runtime import profile_reselection
 from aelix_acp.server import main
-profile_reselection.host_verified_manual_approval = lambda operation: True
-profile_reselection.APPROVAL_SECONDS = {seconds}
+profile_reselection.APPROVAL_SECONDS = 2
 main()
 """
 PATH_NAMED_TOOL = """
@@ -64,10 +64,14 @@ class NativeStudioSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.global_settings.write_text('{"defaultTools":["-read"]}\n', encoding="utf-8")
         self.binding = "selection-first"
 
-    async def start(self, *, verified=False, expiry=False, trusted=False, extensions=(), prefix=()):
-        kwargs = {"entry": ("-c", VERIFIED_APPROVAL.format(seconds=2 if expiry else 45))} if verified else {}
+    async def start(self, *, manual=False, expiry=False, trusted=False, extensions=(), prefix=()):
+        self.manual = manual
+        capabilities = initialize_offer()["clientCapabilities"]
+        if manual:
+            capabilities["_meta"]["aelix/manualApproval"] = {"version": 1}
+        kwargs = {"entry": ("-c", SHORT_APPROVAL)} if expiry else {}
         self.client = await AcpClient.start(
-            self.root, EXECUTABLE, capabilities=initialize_offer()["clientCapabilities"],
+            self.root, EXECUTABLE, capabilities=capabilities,
             prefix=(("--approve",) if trusted else ()) + prefix, extensions=extensions, **kwargs)
         self.addAsyncCleanup(self.client.close)
         created = await self.client.request("session/new", self.open_params(), timeout=120)
@@ -82,9 +86,10 @@ class NativeStudioSelectionTests(unittest.IsolatedAsyncioTestCase):
         await self.client.request("session/load", {**self.open_params(), "sessionId": self.session_id}, timeout=120)
 
     async def relay(self, suffix, payload):
-        return await self.client.request("_aelix/session/" + suffix, {
-            "sessionId": self.session_id, "bindingId": self.binding, "payload": payload,
-        }, timeout=30)
+        params = {"sessionId": self.session_id, "bindingId": self.binding, "payload": payload}
+        if self.manual and suffix == "selections/set":
+            params["_meta"] = {"aelix/manualApproval": {"operation": str(uuid.uuid4())}}
+        return await self.client.request("_aelix/session/" + suffix, params, timeout=30)
 
     async def set_selection(self, kind, key, on, number, **kwargs):
         return await self.relay("selections/set", {"scope": "project", "kind": kind,
@@ -103,7 +108,7 @@ class NativeStudioSelectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_refuse_then_approve_first_save_and_preserve_empty_override_across_restart(self):
         global_bytes = self.global_settings.read_bytes()
-        await self.start(verified=True, trusted=True)
+        await self.start(manual=True, trusted=True)
         self.assertFalse((await self.listing("tool"))["scopes"]["project"]["exists"])
         await self.relay("tools/set-active", {"names": [], "requestId": request_id(1)})
         with self.assertRaisesRegex(RuntimeError, "-33102"):
@@ -132,7 +137,7 @@ class NativeStudioSelectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_native_confirmation_expires_without_project_file(self):
         global_bytes = self.global_settings.read_bytes()
-        await self.start(verified=True, expiry=True)
+        await self.start(manual=True, expiry=True)
         seen = asyncio.Event()
 
         async def unanswered(_):
@@ -148,7 +153,7 @@ class NativeStudioSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.global_settings.read_bytes(), global_bytes)
         self.assertEqual(len(self.permission_cards()), 1)
 
-    async def test_first_file_creation_is_disabled_on_the_current_host_contract(self):
+    async def test_first_file_creation_is_disabled_without_capability(self):
         await self.start()
         self.assertEqual(await self.set_selection("tool", "read", True, 9),
                          {"accepted": False, "reason": "consent-required", "cause": "unanswered",

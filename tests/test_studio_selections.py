@@ -19,6 +19,8 @@ from aelix_acp.wire.transport import encode_frame
 from test_studio_resources import CASES
 
 PREFIX = session_relay.METHOD_PREFIX + "selections/"
+MANUAL_VECTORS = json.loads((Path(__file__).parent / "fixtures/acp-manual-approval-v1.json").read_text())
+
 LIST_CASES = {
     "tool": ("selections-list-tool-first", "selections-list-tool-next"),
     "skill": ("selections-list-skill",),
@@ -156,6 +158,7 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.selection_frame = None
         self.permission_sent = asyncio.Event()
         self.permission_outcome = None
+        self.manual = False
         self.confirm = False
         self.reader = asyncio.create_task(self.session.read_rpc())
         self.addAsyncCleanup(self.close_reader)
@@ -260,12 +263,17 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         if frame.get("method") == "session/request_permission":
             self.permission_sent.set()
             if self.permission_outcome is not None:
-                self.server.pending[frame["id"]].set_result({"outcome": self.permission_outcome})
+                tag = frame["params"]["_meta"]["aelix/manualApproval"]
+                self.server.pending[frame["id"]].set_result({
+                    "outcome": self.permission_outcome, "_meta": {"aelix/manualApproval": {"nonce": tag["nonce"]}},
+                })
 
     async def call(self, case, *, payload=None, binding="b-21", wire=False):
         post = CASES[case]["post"]
         params = {"sessionId": self.session.id, "bindingId": binding,
                   "payload": post["payload"] if payload is None else payload}
+        if self.manual and post["method"] == "_aelix/session/selections/set":
+            params["_meta"] = MANUAL_VECTORS["liveSelection"]["params"]["_meta"]
         if wire:
             await self.server.handle({"jsonrpc": "2.0", "id": 7, "method": post["method"], "params": params})
             return self.client_frames[-1]
@@ -579,8 +587,8 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await asyncio.wait_for(prompt, 5), {"stopReason": "end_turn"})
         self.assertFalse(self.calls)
 
-    @patch.object(profile_reselection, "host_verified_manual_approval", return_value=True)
-    async def test_confirm_approve_refuse_cancel_and_timeout(self, _):
+    async def test_confirm_approve_refuse_cancel_and_timeout(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
         self.confirm = True
         self.missing_project_file("skill")
         fixture = CASES["project-file-consent"]
@@ -601,8 +609,11 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
                                  vector["nativeReply"])
                 card = [frame for frame in self.client_frames if frame["method"] == "session/request_permission"][-1]
                 self.assertEqual(card["params"]["toolCall"]["kind"], "edit")
-                self.assertEqual([(o["optionId"], o["kind"]) for o in card["params"]["options"]],
-                                 [("allow-once", "allow_once"), ("reject-once", "reject_once")])
+                self.assertEqual([{key: o[key] for key in ("optionId", "kind")} for o in card["params"]["options"]],
+                                 MANUAL_VECTORS["choices"])
+                tag = card["params"]["_meta"]["aelix/manualApproval"]
+                self.assertRegex(tag["nonce"], r"^[0-9a-f]{64}$")
+                self.assertEqual({k: v for k, v in tag.items() if k != "nonce"}, MANUAL_VECTORS["projectCard"])
         self.assertTrue(any(frame["method"] == "$/cancel_request" for frame in self.client_frames))
 
     async def test_unverified_host_cannot_admit_first_file_creation(self):
@@ -614,14 +625,26 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.client_frames)
         self.assertFalse((self.root / ".aelix/settings.json").exists())
 
-    @patch.object(profile_reselection, "host_verified_manual_approval", return_value=True)
-    async def test_yolo_cannot_create_and_unsupported_kind_is_never_sent(self, _):
+    async def test_yolo_cannot_create_and_unsupported_kind_is_never_sent(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
         self.session.controls.permission_mode = "yolo"
         self.missing_project_file("skill")
         self.assertEqual(await self.call("selections-set-skill"), CASES["project-permission-timeout"]["result"])
         self.session.controls.capabilities["selectionKinds"].remove("skill")
         self.assertEqual(await self.call("relay-error-unsupported"), CASES["relay-error-unsupported"]["result"])
         self.assertFalse(self.mutations)
+
+    async def test_capability_does_not_create_first_mcp_file_or_allow_before_binding_echo(self):
+        self.manual = self.server.manual_approval_enabled = True
+        self.missing_project_file("skill")
+        self.missing_project_file("mcp")
+        self.confirm = True
+        self.assertEqual(await self.call("selections-set-skill"), CASES["project-permission-timeout"]["result"])
+        self.relay.manual_ready = True
+        self.assertEqual(await self.call("selections-set-mcp"), CASES["project-permission-timeout"]["result"])
+        self.assertFalse(self.mutations)
+        self.assertFalse(self.client_frames)
+        self.assertFalse((self.root / ".aelix/mcp.json").exists())
 
     async def test_override_reapplied_before_reply_and_receipts_are_deduped(self):
         self.session.active_tools = []
@@ -691,8 +714,8 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inventory["prompts"][0]["description"], "extension:[redacted credential]")
         self.assertEqual(inventory["mcp"][0]["clientName"], "extension:[redacted credential]")
 
-    @patch.object(profile_reselection, "host_verified_manual_approval", return_value=True)
-    async def test_close_and_rebind_while_waiting_for_consent_reject_late_selection(self, _):
+    async def test_close_and_rebind_while_waiting_for_consent_reject_late_selection(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
         self.confirm = True
         self.missing_project_file("skill")
         for method in ("session/close", "session/load"):
@@ -801,8 +824,8 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.relay.lookup({"requestId": payload["requestId"]}),
                          {"status": "completed", "result": result})
 
-    @patch.object(profile_reselection, "host_verified_manual_approval", return_value=True)
-    async def test_native_busy_and_dialog_cancellation_are_definite_refusals(self, _):
+    async def test_native_busy_and_dialog_cancellation_are_definite_refusals(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
         self.controls["selections/set"] = lambda request: self.reply(
             request, error="Runtime mutations require an idle session")
         self.assertEqual(await self.call("selections-set-tool"), CASES["relay-error-busy"]["result"])

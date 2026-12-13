@@ -37,7 +37,8 @@ from .wire.transport import decode_frame, encode_frame, ErrorReplies, InvalidFra
 from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
-from .runtime import forks, host_bytes, native_history, profile_reselection, session_lock, session_relay, transcript
+from .runtime import (forks, host_bytes, manual_approval, native_history, profile_reselection, session_lock,
+                      session_relay, transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
 
 from .session import CONCURRENT_CONTROLS, LONG_CONTROLS, Session, text_content, tool_call
@@ -77,6 +78,7 @@ class Server:
         self.selection_target_io = SelectionTargetIO()
         self.initialized = False
         self.relay_enabled = False
+        self.manual_approval_enabled = False
         self.host_bytes = None
         # Populate only with exact provider/model/API/endpoint routes that pass
         # final HTTP, Stop and log qualification with the pinned distribution.
@@ -86,6 +88,7 @@ class Server:
         self.pending_stop_sessions = {}
         self.starting_ids = set()
         self.pending = {}
+        self.manual_requests = {}
         self.response_limits = {}
         self.tasks = set()
         self.validation_replies = set()
@@ -251,7 +254,8 @@ class Server:
             with contextlib.suppress(OSError):
                 offer_stderr(sys.stderr.fileno(), raw)
 
-    async def client_request(self, method, params, *, withdraw=False, timeout=None, max_response_bytes=None, before_send=None):
+    async def client_request(self, method, params, *, withdraw=False, timeout=None,
+                             max_response_bytes=None, before_send=None, manual=False):
         """The client's result for one request, waited for up to `timeout` (CLIENT_REQUEST_SECONDS) seconds.
 
         `withdraw` (a delegated child's question, aelix-ai #612 fix round 1,
@@ -263,15 +267,28 @@ class Server:
             # Reserve delivery before displaying a question. Validation errors
             # cannot consume these slots, even while stdout is backed up.
             if self.withdrawal_slots.locked():
-                raise ProtocolError("Too many outstanding child approval requests", -32000)
+                raise ProtocolError("Too many outstanding approval requests", -32000)
             await self.withdrawal_slots.acquire()
         request_id = "acp-" + uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
         self.pending[request_id] = future
         if max_response_bytes is not None:
             self.response_limits[request_id] = max_response_bytes
+        if manual:
+            self.manual_requests[request_id] = asyncio.current_task()
         try:
             frame = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+            if manual:
+                if len(encode_frame(frame)) > manual_approval.MAX_CARD_BYTES:
+                    raise ProtocolError("Manual approval card exceeds the byte limit")
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + (timeout or CLIENT_REQUEST_SECONDS)
+                async with asyncio.timeout_at(deadline):
+                    await self.send(frame, before_send=before_send)
+                    answer = await future
+                    if loop.time() >= deadline:
+                        raise TimeoutError
+                    return answer
             if before_send is None:
                 await self.send(frame)
             else:
@@ -279,7 +296,7 @@ class Server:
             async with asyncio.timeout(timeout or CLIENT_REQUEST_SECONDS):
                 return await future
         except (asyncio.CancelledError, TimeoutError):
-            if withdraw and not self.closing and (future.cancelled() or not future.done()):
+            if withdraw and not self.closing and (manual or future.cancelled() or not future.done()):
                 task = asyncio.create_task(self.send(
                     {"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": request_id}}))
                 self.withdrawals.add(task)
@@ -290,6 +307,7 @@ class Server:
             if withdraw:
                 self.withdrawal_slots.release()
             self.pending.pop(request_id, None)
+            self.manual_requests.pop(request_id, None)
             self.response_limits.pop(request_id, None)
 
     def session(self, params):
@@ -551,7 +569,9 @@ class Server:
     async def dispatch(self, method, params, *, response_id=None):
         require_object(params)
         if handler := session_relay.RESOURCE_REQUESTS.get(method):
-            return await self.relay_request(handler, params, response_id=response_id)
+            resource = method.removeprefix(session_relay.METHOD_PREFIX)
+            return await self.relay_request(handler, params, response_id=response_id,
+                                            manual=resource in manual_approval.LIVE_METHODS)
         if handler := session_relay.REQUESTS.get(method):
             return await self.relay_request(handler, params)
         if self.host_bytes is not None and (handler := session_relay.IMAGE_REQUESTS.get(method)):
@@ -622,10 +642,13 @@ class Server:
                 raise ProtocolError("Saved session does not match this workspace and profile")
         return await self.dispatch_request(method, params)
 
-    async def relay_request(self, handler, params, **kwargs):
+    async def relay_request(self, handler, params, *, manual=False, **kwargs):
         if not self.relay_enabled:
             raise ProtocolError("Session relay was not negotiated.", -32601)
-        session_relay.require_fields(params, {"sessionId", "bindingId", "payload"})
+        fields = {"sessionId", "bindingId", "payload"}
+        if manual and "_meta" in params:
+            fields.add("_meta")
+        session_relay.require_fields(params, fields)
         session_id = require_string(params["sessionId"], "sessionId")
         binding_id = require_string(params["bindingId"], "bindingId")
         session = self.sessions.get(session_id)
@@ -636,6 +659,8 @@ class Server:
             raise ProtocolError("Session relay binding is unavailable.", session_relay.SCOPE_DENIED)
         if "response_id" in kwargs:
             session_relay.validate_response_id(kwargs["response_id"])
+        if manual and self.manual_approval_enabled and relay.manual_ready:
+            kwargs["manual_operation"] = manual_approval.live_operation(params.get("_meta"))
         return await handler(relay, params["payload"], **kwargs)
 
     async def intervene(self, params):
@@ -665,6 +690,7 @@ class Server:
             self.client_capabilities = capabilities
             relay_ad = session_relay.advertisement(capabilities)
             self.relay_enabled = relay_ad is not None
+            self.manual_approval_enabled = self.relay_enabled and manual_approval.offered(capabilities)
             if self.relay_enabled and host_bytes.offered(capabilities):
                 self.host_bytes = host_bytes.HostBytes(self)
             return {"protocolVersion": 1,
@@ -675,6 +701,8 @@ class Server:
                                                                   "fork": {"_meta": {"aelix/expectedHead": 1}}},
                                           "_meta": {SUBAGENTS_META: {"version": 1, "on": "tool_call_update"},
                                                     **({session_relay.META_KEY: relay_ad} if relay_ad else {}),
+                                                    **({manual_approval.META_KEY: manual_approval.VERSION}
+                                                       if self.manual_approval_enabled else {}),
                                                     **({host_bytes.META_KEY: {"version": 1}} if self.host_bytes else {}),
                                                     transcript.META: transcript.VERSION,
                                                     "aelix/errors": {"sessionLocked": SESSION_LOCKED, "turnFailedAfterDispatch": TURN_FAILED_AFTER_DISPATCH}}},
@@ -723,6 +751,7 @@ class Server:
                 session.client_mcp = params.get("mcpServers", [])
                 if method == "session/load":
                     self.pending_stop_sessions[session_id] = session
+                    session.studio_resources.opening_load = True
                     if transcript.offered(getattr(self, "client_capabilities", {})):
                         session.load_display_frames = {"totalFrames": 0}
                 session.studio_resources.starting_binding = binding_id
@@ -731,6 +760,7 @@ class Server:
                     await previous.close()
                 async with session.publication_lock:
                     await session.start(session_file)
+                    session.studio_resources.opening_load = False
                     await session.commands()
                     if method == "session/load":
                         snapshot = await self.replay_history(session)
@@ -957,7 +987,8 @@ class Server:
         replied = False
         try:
             method = message["method"]
-            if request_id is None and (method == "session/prompt" or method.startswith(session_relay.METHOD_PREFIX)):
+            if request_id is None and (method in {"initialize", "session/load", "session/prompt"}
+                                       or method.startswith(session_relay.METHOD_PREFIX)):
                 return  # These methods are requests and require a correlated reply.
             kwargs = {"response_id": request_id} if method in session_relay.RESOURCE_REQUESTS else {}
             result = await self.dispatch(method, message.get("params") or {}, **kwargs)
@@ -970,13 +1001,17 @@ class Server:
                     session = self.sessions.get(result.get("sessionId") or message.get("params", {}).get("sessionId"))
                 resources = getattr(session, "studio_resources", None)
                 restore_operation = getattr(resources, "restore_operation", None)
-                if restore_operation is None:
+                relay = session.input_relay if session is not None and self.manual_approval_enabled else None
+                if restore_operation is None and relay is None:
                     await self.send(response)
                 else:
                     def admit_binding():
-                        restore_operation.require_restore_current()
-                        resources.restore_operation = None
-                        resources.starting_binding = None
+                        if restore_operation is not None:
+                            restore_operation.require_restore_current()
+                            resources.restore_operation = None
+                            resources.starting_binding = None
+                        if relay is not None and session is not None and session.input_relay is relay:
+                            relay.manual_ready = True
 
                     try:
                         await self.send(response, before_send=admit_binding)
@@ -1041,6 +1076,7 @@ class Server:
         def end_input():
             nonlocal input_deadline
             self.input_closed = True
+            self.manual_approval_enabled = False
             if input_deadline is None and not self.closing:
                 input_deadline = loop.call_later(STDOUT_DRAIN_SECONDS, stop)
                 self.error_replies.end_input()
@@ -1059,7 +1095,12 @@ class Server:
                 try:
                     message = decode_frame(line)
                 except InvalidFrame as error:
-                    await self.reject(error.request_id, error.code, str(error))
+                    if error.response_id in self.manual_requests:
+                        future = self.pending[error.response_id]
+                        if not future.done():
+                            future.set_exception(ProtocolError("Invalid manual approval response"))
+                    else:
+                        await self.reject(error.request_id, error.code, str(error))
                     continue
                 if "method" not in message:
                     future = self.pending.get(message.get("id"))
@@ -1086,6 +1127,11 @@ class Server:
                     if request_id is not None:
                         await self.reject(request_id, -32600, "Call initialize first")
                     continue
+                if message["method"] == "$/cancel_request" and request_id is None:
+                    cancelled_id = message.get("params", {}).get("requestId")
+                    if isinstance(cancelled_id, str) and (task := self.manual_requests.get(cancelled_id)):
+                        task.cancel()
+                    continue
                 if message["method"] == "session/cancel":
                     await self.admit_cancel(request_id, message.get("params", {}))
                     continue
@@ -1105,6 +1151,7 @@ class Server:
         finally:
             reader.close()
             self.closing = True
+            self.manual_approval_enabled = False
             if input_deadline is not None:
                 input_deadline.cancel()
                 eof = self.output_error is None

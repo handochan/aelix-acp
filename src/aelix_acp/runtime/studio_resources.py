@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 
+from . import manual_approval
 from . import profile_reselection as reselection
 from . import studio_selections as selections
 from .profile_refs import (DisplayTooLarge, catalog_description, file_identity, preview, public_preview, source_label,
@@ -46,6 +47,7 @@ class StudioResources:
         self.previews = OrderedDict()
         self.uncertain = False
         self.starting_binding = None
+        self.opening_load = False
         self.retired_binding = None
         self.profile_operation = None
         self.tool_operation = None
@@ -307,9 +309,9 @@ class StudioResources:
         operation.require_current()
         if not project["writable"] or project["exists"] != target.exists:
             return refusal("scope-readonly", scope="project", written=[])
+        operation.target, operation.kind = target, kind
         if not project["exists"] and (not operation.may_confirm_creation() or not self.supports("ui/enable")):
             return refusal("consent-required", cause="unanswered", scope="project", written=[])
-        operation.target, operation.kind = target, kind
         operation.native_keys = {edit["key"]: rows[edit["key"]]["key"] for edit in changes}
         native_changes = [{"key": operation.native_keys[edit["key"]], "on": edit["on"]} for edit in changes]
         try:
@@ -670,10 +672,11 @@ class StudioResources:
         ref = self.recorded["ref"]
         return {"agent": ref["name"], "agentRef": ref, "agentPreview": self.recorded}
 
-    async def restore(self):
+    async def restore(self, *, relay_supported):
         previous = self.recorded
         ref = previous["ref"]
-        operation = self.profile_operation = reselection.Operation(self, original=ref)
+        token = manual_approval.LOAD if self.opening_load and relay_supported else None
+        operation = self.profile_operation = reselection.Operation(self, original=ref, manual_operation=token)
         try:
             operation.require_current()
             candidate = await self.inspect(ref["name"], revision_bound=self.guarded())

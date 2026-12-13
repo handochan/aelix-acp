@@ -4,14 +4,14 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import json
+import secrets
 import uuid
 
+from . import manual_approval
 from .profile_refs import DisplayTooLarge, POLICY_FIELDS, safe_preview, valid_preview, valid_ref
 from ..wire.errors import ProtocolError
-from ..wire.transport import encode_frame
 
 APPROVAL_SECONDS = 45
-APPROVAL_BYTES = 64 * 1024
 RESTORE_MESSAGE = "Restore the original profile, then reopen this session."
 
 
@@ -23,13 +23,14 @@ class Stopped(ProtocolError):
 class Operation:
     """Lifetime of one write on one worker and binding generation."""
 
-    def __init__(self, resources, *, original=None):
+    def __init__(self, resources, *, original=None, manual_operation=None):
         self.resources = resources
         self.session = resources.session
         self.worker = self.session.proc
         self.generation = self.session.cancel_generation
         self.binding = resources.binding()
         self.original = original
+        self.manual_operation = manual_operation
         self.dispatched = False
         self.no_effect = False
         self.retired = False
@@ -90,7 +91,6 @@ class Operation:
             self.resources.invalidate_pages()
 
 
-
 def recovery(original):
     return {"action": "restore-original-and-reopen", "original": original}
 
@@ -148,18 +148,13 @@ def changed(recorded, candidate, original, before=None, after=None):
             "recovery": recovery(original)}
 
 
-def host_verified_manual_approval(operation):
-    """Host #76 must provide authenticated confirmation bound to this operation's binding."""
-    return False
-
-
 async def approve(operation, before, after):
     session = operation.session
     try:
         operation.require_current()
     except Stopped:
         return "cancelled"
-    if (operation.binding is None or not host_verified_manual_approval(operation)
+    if (not manual_approval.available(operation)
             or not before.get("safeForConsent", True) or not after.get("safeForConsent", True)):
         return "unanswered"
     original, candidate = before["ref"], after["ref"]
@@ -191,22 +186,26 @@ async def approve(operation, before, after):
             {"optionId": "reject-once", "name": "Restore the original profile", "kind": "reject_once"},
         ],
     }
-    if len(encode_frame(params)) > APPROVAL_BYTES:
-        return "unanswered"
-    return await request_approval(operation, params, timeout=APPROVAL_SECONDS)
+    return await request_approval(operation, "profile-reselection", params)
 
 
-async def request_approval(operation, params, *, timeout):
+async def request_approval(operation, purpose, params, *, before_send=None):
+    before_send = before_send or operation.require_current
     session = operation.session
-    server = session.server
-    task = asyncio.create_task(server.client_request(
-        "session/request_permission", params, withdraw=True, timeout=timeout,
-        max_response_bytes=4096, before_send=operation.require_current,
+    nonce = secrets.token_hex(32)
+    params["_meta"] = {manual_approval.META_KEY: {
+        "bindingId": operation.binding, "operation": operation.manual_operation,
+        "purpose": purpose, "nonce": nonce,
+    }}
+    task = asyncio.create_task(session.server.client_request(
+        "session/request_permission", params, withdraw=True, timeout=APPROVAL_SECONDS,
+        max_response_bytes=4096, before_send=before_send, manual=True,
     ))
     operation.permission = task
     session.permissions.add(task)
     try:
         response = await task
+        before_send()
     except asyncio.CancelledError:
         if asyncio.current_task().cancelling():
             raise
@@ -218,18 +217,4 @@ async def request_approval(operation, params, *, timeout):
     finally:
         operation.permission = None
         session.permissions.discard(task)
-    try:
-        operation.require_current()
-    except Stopped:
-        return "cancelled"
-    outcome = response.get("outcome") if isinstance(response, dict) else None
-    if not isinstance(outcome, dict):
-        return "unanswered"
-    if outcome.get("outcome") == "cancelled":
-        return "cancelled"
-    if outcome.get("outcome") == "selected":
-        if outcome.get("optionId") == "allow-once":
-            return None
-        if outcome.get("optionId") == "reject-once":
-            return "declined"
-    return "unanswered"
+    return manual_approval.decision(response, nonce)

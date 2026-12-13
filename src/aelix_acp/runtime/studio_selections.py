@@ -9,7 +9,7 @@ import stat
 from threading import Thread
 
 from .profile_refs import file_stamp
-from . import profile_reselection
+from . import manual_approval, profile_reselection
 from .resource_identifiers import safe_label
 
 EFFECTS = {"tool": "next_request", "skill": "next_request", "mcp": "restart"}
@@ -75,8 +75,8 @@ class SelectionTargetIO:
 
 
 class SelectionWrite(profile_reselection.Operation):
-    def __init__(self, resources):
-        super().__init__(resources)
+    def __init__(self, resources, *, manual_operation=None):
+        super().__init__(resources, manual_operation=manual_operation)
         self.reply = None
         self.confirm_id = None
         self.consent_cause = None
@@ -89,8 +89,8 @@ class SelectionWrite(profile_reselection.Operation):
         return self.reply is not None and not self.reply.done()
 
     def may_confirm_creation(self):
-        return (self.binding is not None and self.session.controls.permission_mode == "default"
-                and profile_reselection.host_verified_manual_approval(self))
+        return (self.target is not None and self.target.path.name == "settings.json" and not self.target.exists
+                and self.session.controls.permission_mode == "default" and manual_approval.available(self))
 
     def claim_confirmation(self, event):
         identifier = event.get("id")

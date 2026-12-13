@@ -1,0 +1,34 @@
+{
+  "offer": {"version": 1},
+  "ack": {"version": 1},
+  "open": {
+    "method": "session/load",
+    "params": {"sessionId": "s-42", "_meta": {"aelix/sessionRelay": {"bindingId": "b-22"}}}
+  },
+  "loadCard": {
+    "bindingId": "b-22",
+    "operation": "load",
+    "purpose": "profile-reselection"
+  },
+  "liveSelection": {
+    "method": "_aelix/session/selections/set",
+    "params": {
+      "sessionId": "s-42",
+      "bindingId": "b-21",
+      "_meta": {"aelix/manualApproval": {"operation": "5ed85a3c-48b1-4ed7-82af-582635fc00bf"}}
+    }
+  },
+  "projectCard": {
+    "bindingId": "b-21",
+    "operation": "5ed85a3c-48b1-4ed7-82af-582635fc00bf",
+    "purpose": "project-file-create"
+  },
+  "choices": [
+    {"optionId": "allow-once", "kind": "allow_once"},
+    {"optionId": "reject-once", "kind": "reject_once"}
+  ],
+  "reply": {
+    "outcome": {"outcome": "selected", "optionId": "allow-once"},
+    "_meta": {"aelix/manualApproval": {"nonce": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
+  }
+}
