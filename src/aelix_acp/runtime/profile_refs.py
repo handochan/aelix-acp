@@ -22,8 +22,9 @@ POLICY_FIELDS = {
 
 MAX_PREVIEW_BYTES = 24 * 1024
 MAX_REDACTION_INPUT = 16384
-# Unquoted Windows and home paths may contain spaces. A line ending is the
-# only reliable delimiter in free text when the path has no closing quote.
+# Windows and home paths can contain spaces, apostrophes and backticks.
+# Keep a precise delimiter for double-quoted paths. Otherwise redact
+# through the line when one of these starts in free text.
 UNC_SLASHES = r"(?:(?<!:)|(?<=external:))//(?=[^/\s])"
 HOME_PATH = r"(?:~[\w.-]*|\$HOME|\$\{HOME\}|%USERPROFILE%)[\\/]"
 LINE_PATH_START = rf"(?:file://|[a-z]:[\\/]|\\\\|{UNC_SLASHES}|{HOME_PATH})"
@@ -34,8 +35,8 @@ REDACTION = re.compile(
     r"""|(?P<bearer>\bbearer[ \t]+)"""
     r"|(?P<secret>\b(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{8,}"
     r"""|\b[a-z][a-z0-9+.-]*://[^\s/?#<>"`]+@)"""
-    rf"""|(?P<quoted_path>["'`](?={PATH_START}))"""
-    rf"""|(?P<line_path>(?<![\w/\\.]){LINE_PATH_START}[^\n]*)"""
+    rf"""|(?P<quoted_path>"(?={PATH_START}))"""
+    rf"""|(?P<line_path>(?:(?<![\w/\\.]){LINE_PATH_START}|['`]{PATH_START})[^\n]*)"""
     rf"""|(?P<path>(?<![\w:/\\.])/(?!/)[^\s<>\x22\x27]+)"""
 )
 LEGACY_PATH_REMAINDER = re.compile(r"\[redacted path\][^\r\n]*")

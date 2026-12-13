@@ -446,7 +446,7 @@ A declined, cancelled, or unanswered card follows the D16 refusal or recovery
 path. ACP rechecks profile operation lifetime at native application, SQLite
 commit admission, and binding publication. Profile card descriptions and
 structured differences redact Windows and home paths and URL credentials.
-If an unquoted path's end is ambiguous, ACP redacts the rest of that line.
+If a path's end is ambiguous, ACP redacts the rest of that line.
 
 `tests/fixtures/studio-7-d16-v1.json` covers D16 decision outcomes, display
 differences, recovery, and native effects. The negotiation, card and reply

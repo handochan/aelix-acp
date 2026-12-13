@@ -337,6 +337,20 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Keep candidate context.", fields["promptPreview"]["after"])
         self.assertIn("and keep this sentence.", fields["promptPreview"]["after"])
 
+    async def test_profile_card_redacts_ambiguous_single_quoted_and_backtick_paths(self):
+        candidate_prompt = "\n".join((
+            r"Open 'C:\O'Neil\APOSTROPHE_CANARY.txt' and inspect it.",
+            r"Open `\\?\UNC\server\New` Folder\BACKTICK_CANARY.txt` and inspect it.",
+            "Keep the next line.",
+        ))
+        candidate = self.write_profile(self.project, 1, ("\n" + candidate_prompt).encode())
+        self.client.permission = "reject-once"
+        await self.assert_load_error("load-drift-reject")
+        raw = self.permission(candidate)
+        self.assertNotIn("APOSTROPHE_CANARY", json.dumps(raw))
+        self.assertNotIn("BACKTICK_CANARY", json.dumps(raw))
+        self.assertIn("Keep the next line.", raw["description"])
+
     async def test_load_recorded_match_without_approval(self):
         await self.load()
         self.assertEqual(len(self.client.requests), CASES["load-recorded-match"]["assert"]["permissionCards"])
