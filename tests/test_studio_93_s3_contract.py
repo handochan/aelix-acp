@@ -1,7 +1,10 @@
 """Validate the shared S3 examples. These tests consume data, never launch a peer."""
-from collections import Counter
+from base64 import urlsafe_b64decode
+from collections import Counter, defaultdict
+from copy import deepcopy
 from pathlib import Path
 import json
+import re
 import unittest
 import uuid
 
@@ -14,6 +17,11 @@ HOPS = {("studio", "host"), ("host", "acp"), ("acp", "native")}
 REQUESTS = {PREFIX + "children/" + name for name in
             ("list", "events", "steer", "wrap-up", "stop", "notices")}
 NOTIFICATIONS = {PREFIX + "children/activity", PREFIX + "children/notice"}
+CHILD_STATES = {"starting", "running", "done", "error", "stopped"}
+CHILD_ENDS = {None, "completed", "wrapped_up", "stopped", "cancelled", "failed"}
+LIST_FIELDS = {"id", "parentToolCallId", "profile", "state", "end", "seq", "lowSeq"}
+NATIVE_ROW_FIELDS = LIST_FIELDS | {"currentTool", "elapsedMs", "tokens", "cost", "model", "provider", "activity",
+                                   "lastText", "stuck", "wrappingUp", "approval", "sessionId", "jobId", "background"}
 AREAS = {
     "negotiation": {"h2-full", "h1-request-only", "h2-legacy-acp", "missing-effective-echo",
                     "no-job-service", "delegation-off-jobs-only", "approval-bind-refused",
@@ -36,6 +44,23 @@ AREAS = {
 }
 
 
+AREAS["approvals"].update({"composed-load-stop-and-reuse", "owner-private-file-and-error"})
+AREAS["control"].update({"native-wrap-refused", "native-failure-uncertain", "same-binding-epoch-receipts"})
+AREAS["delivery"].update({"terminal-batch-overflow", "socket-close-on-pressure", "validated-desktop-launch",
+                          "same-origin-authenticated-browser", *(f"frame-bytes-{n}" for n in (262143, 262144, 262145))})
+AREAS["negative"].update({"reload-reuses-child-before-dispatch", "wrong-method-direction", "foreign-snapshot-token",
+                          "snapshot-cache-full", "confirmed-read-refusal", "logout-after-enqueue", "expired-browser",
+                          "wrong-websocket-host", "wrong-websocket-origin", "helper-on-listener", "forged-desktop-launch",
+                          "missing-confirm-csrf"})
+AREAS["negotiation"].update({"write-fence-unproven", "write-fence-stop-only", "mismatched-open-nonce",
+                             "malformed-initialize-list", "overlapping-directions", "h2-with-image-grants",
+                             "expansion-requires-fresh-open"})
+AREAS["notices"].update({"native-wake-busy", "native-wake-held", "native-wake-refused", "native-wake-disposed",
+                         "arbitrary-wake-key", "retired-wake-key", "notice-outlives-http"})
+AREAS["reconnect"].update({"retention-moves-during-recovery", "typed-refusal-during-recovery",
+                           "no-progress-page", "post-ack-buffer-full"})
+
+
 def unique_pairs(pairs):
     mapping = dict(pairs)
     if len(mapping) != len(pairs):
@@ -51,6 +76,18 @@ def load_cases():
         if isinstance(value, list):
             return [expand(item) for item in value]
         if isinstance(value, dict):
+            if set(value) == {"$utf8Fill"}:
+                fill = value["$utf8Fill"]
+                if fill["unit"] != "별" or not 0 <= fill["count"] <= 87382 or fill["asciiTail"] not in ("", "x", "xx"):
+                    raise ValueError("invalid UTF-8 boundary operand")
+                return fill["unit"] * fill["count"] + fill["asciiTail"]
+            if set(value) == {"$textRun"}:
+                run = value["$textRun"]
+                if not 1 <= run["count"] <= 256 or run["first"] < 1:
+                    raise ValueError("invalid retained event run")
+                return [{"event": "text", "data": {"id": run["id"], "seq": seq, "epoch": run["epoch"],
+                        "text": run["odd" if seq % 2 else "even"]}}
+                        for seq in range(run["first"], run["first"] + run["count"])]
             if "$fixture" in value:
                 if set(value) != {"$fixture"}:
                     raise ValueError("unexpected fields next to $fixture")
@@ -59,7 +96,7 @@ def load_cases():
                 for piece in pointer.split("/"):
                     key = piece.replace("~1", "/").replace("~0", "~")
                     target = target[int(key) if isinstance(target, list) else key]
-                return target
+                return deepcopy(target)
             return {key: expand(item) for key, item in value.items()}
         return value
 
@@ -99,11 +136,14 @@ class S3Examples(unittest.TestCase):
 
     def test_inventory_and_envelopes(self):
         for area, required in AREAS.items():
-            self.assertLessEqual(required, {key for key, c in self.cases.items() if c["area"] == area})
+            self.assertEqual(required, {key for key, c in self.cases.items() if c["area"] == area})
         for key, case in self.cases.items():
             with self.subTest(vector=key):
                 self.assertIn(case["area"], AREAS)
-                self.assertTrue(case["frames"] and case["given"] and case["expect"])
+                self.assertTrue(case["given"] and case["expect"])
+                if not case["frames"]:
+                    self.assertTrue(case["given"]["revoked"])
+                    self.assertEqual(case["expect"]["socketDeliveries"], 0)
                 native_pending = {}
                 for f in case["frames"]:
                     hop = (f["from"], f["to"])
@@ -114,11 +154,11 @@ class S3Examples(unittest.TestCase):
                                                   "extension_ui_request", "extension_ui_response"})
                         if w["type"] == "aelix_control":
                             self.assertEqual(hop, ("acp", "native"))
-                            self.assertNotIn(w["id"], native_pending)
-                            native_pending[w["id"]] = w
+                            self.assertNotIn((f["worker"], w["id"]), native_pending)
+                            native_pending[f["worker"], w["id"]] = w
                         if w["type"] == "response":
                             self.assertEqual(hop, ("native", "acp"))
-                            self.assertEqual(native_pending.pop(w["id"])["type"], w["command"])
+                            self.assertEqual(native_pending.pop((f["worker"], w["id"]))["type"], w["command"])
                             self.assertIn("data" if w["success"] else "error", w)
                     elif "acp" in hop:
                         self.assertEqual(w["jsonrpc"], "2.0")
@@ -153,34 +193,79 @@ class S3Examples(unittest.TestCase):
     def test_relay_transparency_and_typed_errors(self):
         for case in self.cases.values():
             with self.subTest(vector=case["id"]):
-                posts = [w["body"] for w in wires(case, http="POST") if w["path"].endswith("/acp-extensions")]
-                replies = [f["wire"]["body"] for f in case["frames"] if "status" in f["wire"]]
-                for request, reply in rpc_pairs(case):
-                    m = request["method"]
-                    if not m.startswith(PREFIX):
-                        continue
-                    p = request["params"]
-                    if posts:
-                        self.assertIn({"method": m, "payload": p["payload"], "bindingId": p["bindingId"]}, posts)
-                    if not replies:
-                        continue
-                    if "result" in reply:
-                        self.assertIn({"success": True, "data": {"result": reply["result"]}}, replies)
-                    elif reply["error"]["code"] == -33100:
-                        self.assertTrue(any(r.get("code") == "EXT_OUTCOME_UNKNOWN" and
-                                            r["details"] == {"retryable": False} for r in replies))
-                    else:
-                        self.assertTrue(any(r.get("code") == "EXT_AGENT_ERROR" and
-                                            r["details"] == {"rpcCode": reply["error"]["code"]} for r in replies))
+                self.check_exchanges(case)
+
+    def check_exchanges(self, case):
+        groups = defaultdict(list)
+        for frame in case["frames"]:
+            if "exchange" in frame:
+                groups[frame["exchange"]].append(frame)
+            elif frame["wire"].get("method", "").startswith(PREFIX) and "id" in frame["wire"]:
+                self.fail("relay call lacks exchange")
+        for label, frames in groups.items():
+            with self.subTest(exchange=label):
+                self.assertEqual(len({f["generation"] for f in frames}), 1)
+                generation = frames[0]["generation"]
+                post = [f["wire"] for f in frames if "http" in f["wire"]]
+                replies = [f["wire"] for f in frames if "status" in f["wire"]]
+                self.assertLessEqual(len(post), 1)
+                self.assertEqual(len(post), len(replies))
+                requests = [f["wire"] for f in frames if f["wire"].get("method", "").startswith(PREFIX)
+                            and "id" in f["wire"]]
+                if not requests:
+                    if post and post[0]["path"].endswith("/acp-extensions"):
+                        body = replies[0]["body"]
+                        if post[0]["http"] == "GET" and body.get("success"):
+                            self.assertEqual(body["data"]["bindingId"], generation)
+                    continue  # Host refusal or an exchange presented at the HTTP boundary only.
+                request, = requests
+                rpc_reply, = [f["wire"] for f in frames if "jsonrpc" in f["wire"] and "method" not in f["wire"]]
+                self.assertEqual(rpc_reply["id"], request["id"])
+                params = request["params"]
+                self.assertEqual(params["bindingId"], generation)
+                if not post:
+                    self.assertEqual(case["id"], "foreign-binding-at-acp")
+                    continue
+                scope = case["given"].get("bindings", {}).get(generation, case["given"]["scope"])
+                self.assertEqual(params["sessionId"], scope["sessionId"])
+                self.assertEqual(post[0]["path"], f"/api/conversations/{scope['conversationId']}/acp-extensions")
+                self.assertEqual(post[0]["body"], {"method": request["method"], "bindingId": generation,
+                                                  "payload": params["payload"]})
+                for f in frames:
+                    if "native" in (f["from"], f["to"]):
+                        self.assertEqual(f["worker"], scope["worker"])
+                reply, = replies
+                if reply["status"] == 504:
+                    self.assertEqual(case["given"]["httpTimedOut"], request["id"])
+                    self.assertEqual(reply["body"]["details"], {"retryable": False})
+                elif "result" in rpc_reply:
+                    self.assertEqual(reply["body"], {"success": True, "data": {"result": rpc_reply["result"]}})
+                elif rpc_reply["error"]["code"] == -33100:
+                    self.assertEqual((reply["status"], reply["body"]["code"], reply["body"]["details"]),
+                                     (502, "EXT_OUTCOME_UNKNOWN", {"retryable": False}))
+                else:
+                    self.assertEqual((reply["status"], reply["body"]["code"], reply["body"]["details"]),
+                                     (422, "EXT_AGENT_ERROR", {"rpcCode": rpc_reply["error"]["code"]}))
 
     def test_effective_registry(self):
         for case in self.cases.values():
-            if not wires(case, method="initialize"):
+            if not wires(case, method="initialize") or case["id"] == "composed-load-stop-and-reuse":
                 continue
             with self.subTest(vector=case["id"]):
                 pairs = dict((q["method"], r["result"]) for q, r in rpc_pairs(case)
                              if q["method"] in {"initialize", "session/new"})
                 ad = pairs["initialize"]["agentCapabilities"]["_meta"].get(RELAY, {})
+                if fault := case["given"].get("invalidRegistry"):
+                    self.assertEqual(wires(case, status=409)[0]["body"]["code"], "EXT_UNAVAILABLE")
+                    self.assertFalse(wires(case, status=200))
+                    if fault == "nonce":
+                        opened = pairs["session/new"]["_meta"][RELAY]["bindingId"]
+                        self.assertNotEqual(opened, wires(case, method="session/new")[0]["params"]["_meta"][RELAY]["bindingId"])
+                    elif fault == "overlap":
+                        self.assertTrue(set(ad["requests"]) & set(ad["notifications"]))
+                    else:
+                        self.assertFalse(all(re.fullmatch(r"_aelix/session/[a-z][a-z0-9/-]*", m) for m in ad["requests"]))
+                    continue
                 effective = pairs["session/new"]["_meta"].get(RELAY, {})
                 methods = next(w["data"]["methods"] for w in wires(case, type="response") if "methods" in w["data"])
                 for direction in ("requests", "notifications"):
@@ -196,6 +281,9 @@ class S3Examples(unittest.TestCase):
                 self.assertFalse(reqs & notes)
                 self.assertNotIn(PREFIX + "children/resume", reqs)
                 if reqs & REQUESTS:
+                    if "fencedMethods" in case["given"]:
+                        writes = {PREFIX + "children/" + v for v in ("stop", "steer", "wrap-up")}
+                        self.assertEqual(reqs & writes, {PREFIX + v for v in case["given"]["fencedMethods"]})
                     self.assertEqual(effective["requests"], d["requests"])
                     self.assertEqual(effective["notifications"], d["notifications"])
                 for method in reqs & REQUESTS:
@@ -267,18 +355,20 @@ class S3Examples(unittest.TestCase):
                     self.assertEqual(r["epoch"], p["epoch"])
                     self.assertEqual(seqs, sorted(set(seqs)))
                     if seqs:
-                        self.assertGreaterEqual(seqs[0], max(r["lowSeq"], p.get("afterSeq", 0) + 1))
+                        self.assertEqual(seqs[0], max(r["lowSeq"], p.get("afterSeq", 0) + 1))
                         self.assertEqual(seqs, list(range(seqs[0], seqs[-1] + 1)))
                         self.assertLess(seqs[-1], r["nextSeq"])
                         self.assertEqual(r["hasMore"], seqs[-1] < r["nextSeq"] - 1)
                     if p["childId"] in prev:
                         self.assertEqual(p["afterSeq"], prev[p["childId"]])
-                    if r["hasMore"]:
+                    if r["hasMore"] and seqs and not r["gap"]:
                         prev[p["childId"]] = seqs[-1]
+                    else:
+                        prev.pop(p["childId"], None)
         gap = self.cases["ring-gap"]
         results = [w["body"]["data"]["result"] for w in wires(gap, status=200)]
         self.assertTrue(results[0]["gap"])
-        self.assertEqual(wires(gap, http="POST")[-1]["body"]["payload"]["afterSeq"], results[1]["children"][0]["lowSeq"] - 1)
+        self.assertEqual(wires(gap, http="POST")[2]["body"]["payload"]["afterSeq"], results[1]["children"][0]["lowSeq"] - 1)
         recovered = self.cases["same-epoch-replay"]
         observed = [e["data"] for _, r in rpc_pairs(recovered) for e in r["result"].get("events", [])]
         keys = [[d["epoch"], d["id"], d["seq"]] for d in observed]
@@ -366,3 +456,456 @@ class S3Examples(unittest.TestCase):
         self.assertGreater(drains[1][1]["remaining"], 0)
         self.assertNotEqual(drains[2][0], drains[3][0])
         self.assertEqual(drains[3][1]["remaining"], 0)
+
+    def check_native(self, case):
+        """Exact v0.1.1 fields for the samples, including nested results and retained events."""
+        pairs = {}
+        order = (
+            "commands/run commands/cancel resources/list resources/reload tools/set_active ui/enable "
+            "mcp/configure mcp/status extensions/list sessions/branch settings/get settings/set "
+            "permissions/get permissions/set permissions/evaluate auth/status auth/set_api_key auth/logout "
+            "auth/login agents/list agents/show agents/use agents/run selections/list selections/set "
+            "children/list children/events children/steer children/wrap_up children/stop children/notices "
+            "children/resume transcript/list"
+        ).split()
+        event_fields = {
+            "text": {"text"}, "approval": {"callId", "toolName", "step"}, "tool_start": {"callId", "name", "args"},
+            "tool_end": {"callId", "status"}, "stuck": {"stuck"}, "wrap_up": {"requested"},
+            "state": {"state", "profile", "sessionId", "jobId", "parentToolCallId", "background", "wrappingUp"},
+        }
+
+        def event(name, data):
+            fields = {"seq", "epoch", "id"} | event_fields[name]
+            if name == "state":
+                self.assertEqual(data["background"], data["jobId"] is not None)
+                if "end" in data:
+                    fields.update(("end", "outcome", "reason", "note"))
+                if data["seq"] == 1:  # Examples register fresh launches; direct resume is excluded.
+                    self.assertEqual((data["state"], data["sessionId"]), ("starting", None))
+            self.assertEqual(set(data), fields)
+            self.assertGreater(data["seq"], 0)
+
+        for f in case["frames"]:
+            if "native" not in (f["from"], f["to"]):
+                continue
+            w = f["wire"]
+            if w["type"] == "aelix_control":
+                self.assertEqual(set(w), {"id", "type", "method", "params"})
+                pairs[f["worker"], w["id"]] = (w, f.get("generation"))
+            elif w["type"] == "aelix_child":
+                self.assertEqual(set(w), {"type", "event", "data"})
+                event(w["event"], w["data"])
+            elif w["type"] == "aelix_notice":
+                self.assertEqual(w, {"type": "aelix_notice", "event": "queued", "data": {}})
+            elif w["type"] == "extension_ui_request":
+                self.assertEqual(set(w), {"type", "id", "method", "title", "child", "tool", "choices"})
+                self.assertEqual(set(w["child"]), {"id", "profile", "sessionId", "jobId", "parentToolCallId",
+                                                   "background", "cwd", "epoch"})
+                self.assertEqual(set(w["tool"]), {"callId", "name", "kind", "args"})
+                self.assertEqual([o["kind"] for o in w["choices"]], ["allow_once", "allow_always", "reject_once"])
+            elif w["type"] == "response":
+                request, generation = pairs.pop((f["worker"], w["id"]))
+                self.assertEqual(f.get("generation"), generation)
+                self.assertEqual(set(w), {"type", "command", "id", "success", "data" if w["success"] else "error"})
+                if not w["success"]:
+                    self.assertIsInstance(w["error"], str)
+                    continue
+                method, data = request["method"], w["data"]
+                if method == "capabilities":
+                    self.assertEqual(set(data), {"version", "methods", "permissionModes", "thinkingLevels",
+                                                 "activeAgent", "subagentsEnabled", "selectionKinds"})
+                    self.assertEqual(data["methods"], [m for m in order if m in data["methods"]])
+                elif method == "ui/enable":
+                    self.assertEqual(set(data), set(request["params"]))
+                    self.assertTrue(all(type(v) is bool for v in data.values()))
+                elif method == "children/stop":
+                    self.assertEqual(set(data), {"state"})
+                    self.assertIn(data["state"], CHILD_STATES)
+                elif method in ("children/steer", "children/wrap_up"):
+                    self.assertEqual(set(data), {"outcome", "verb", "phase", "ended", "reason"})
+                    self.assertIn(data["outcome"], ("queued", "unknown", "not_sent"))
+                    self.assertEqual(data["verb"], "wrap_up" if method.endswith("wrap_up")
+                                     else request["params"].get("mode", "steer"))
+                    if data["outcome"] in {"unknown", "not_sent"}:
+                        self.assertTrue(isinstance(data["reason"], str) and data["reason"])
+                elif method == "children/notices":
+                    self.assertEqual(set(data), {"started", "placed", "placedInTurn", "reason", "remaining"})
+                    self.assertGreaterEqual(data["placedInTurn"], data["placed"])
+                    self.assertIn(data["reason"], {None, "nothing", "busy", "held", "disposed", "refused"})
+                elif method == "children/list":
+                    self.assertEqual(set(data), {"epoch", "children"})
+                    for row in data["children"]:
+                        self.assertEqual(set(row), NATIVE_ROW_FIELDS)
+                elif method == "children/events":
+                    self.assertEqual(set(data), {"epoch", "events", "nextSeq", "lowSeq", "gap"})
+                    after = request["params"].get("afterSeq", 0)
+                    expected = range(max(data["lowSeq"], after + 1), data["nextSeq"])
+                    self.assertEqual([e["data"]["seq"] for e in data["events"]], list(expected))
+                    self.assertEqual(data["gap"], after < data["lowSeq"] - 1)
+                    for e in data["events"]:
+                        self.assertEqual(set(e), {"event", "data"})
+                        self.assertEqual((e["data"]["id"], e["data"]["epoch"]), (request["params"]["id"], data["epoch"]))
+                        event(e["event"], e["data"])
+                else:
+                    self.fail(f"unvalidated native method {method}")
+
+    def check_sockets(self, case):
+        g = case["given"]
+        scope = g["scope"]
+        active = {(name, scope["conversationId"], scope["bindingId"]) for name in g.get("acknowledgedSockets", [])}
+        subscriptions = set()
+        ingress = {}
+        seen = set()
+        last_seq = {}
+        delivered = Counter()
+        for f in case["frames"]:
+            w = f["wire"]
+            if f.get("transition") == "close-tab-1":
+                active = {s for s in active if s[0] != "tab-1"}
+            if w.get("jsonrpc") and w.get("method", "").startswith(PREFIX) and "id" not in w:
+                p = w["params"]
+                ingress[p["bindingId"]] = (w["method"], p["payload"])
+                if w["method"] == PREFIX + "children/activity":
+                    payload = p["payload"]
+                    if "children" in payload:
+                        self.assertTrue(payload["children"])
+                        for row in payload["children"]:
+                            self.assertEqual(set(row), {"id", "seq", "state", "end"})
+                            self.assertIs(type(row["seq"]), int)
+                            self.assertGreater(row["seq"], 0)
+                            self.assertIn(row["state"], CHILD_STATES)
+                            self.assertIn(row["end"], CHILD_ENDS)
+                            self.assertRegex(row["id"], r"^sub-(?:[ab]|[a-f0-9]{12})$")
+                        self.assertRegex(payload["epoch"], r"^[a-f0-9]{32}$")
+                continue
+            if "name" not in w:
+                continue
+            data = w["data"]
+            name = w["name"]
+            socket = f["socket"]
+            cid = data.get("conversationId", data.get("conversation_id"))
+            if f.get("operation") == "load":
+                self.assertEqual((socket, name, data["type"]), (g["provisionalOperatorSocket"], "message.stream", "permission"))
+                continue
+            key = (socket, cid, data["bindingId"])
+            if name == "conversation.subscribeAcpExtensions":
+                subscriptions.add(key)
+            elif name == "conversation.acpExtensionsSubscribed":
+                self.assertIn(key, subscriptions)
+                self.assertFalse(g.get("revoked", False))
+                subscriptions.remove(key)
+                self.assertIn(data["bindingId"], set(g.get("bindings", {})) | {scope["bindingId"]})
+                self.assertEqual(cid, scope["conversationId"])
+                active.add(key)
+                last_seq[key] = data["relaySeq"]
+            elif name == "conversation.unsubscribeAcpExtensions":
+                active.discard(key)
+                subscriptions.discard(key)
+            elif name == "conversation.acpExtensionError":
+                active.discard(key)
+                subscriptions.discard(key)
+            else:
+                self.assertFalse(g.get("revoked", False))
+                self.assertIn(key, active)
+                if name == "conversation.acpExtension":
+                    seq = data["relaySeq"]
+                    self.assertNotIn((key, seq), seen)
+                    seen.add((key, seq))
+                    if case["id"] != "relay-sequence-gap":
+                        self.assertEqual((data["method"], data["payload"]), ingress[key[2]])
+                        if key in last_seq:
+                            self.assertEqual(seq, last_seq[key] + 1)
+                    last_seq[key] = seq
+                    delivered[socket] += 1
+        if "deliveries" in case["expect"]:
+            self.assertEqual(delivered, Counter(case["expect"]["deliveries"]))
+
+    def check_pages(self, case):
+        snapshots = {}
+        for request, reply in rpc_pairs(case):
+            if request["method"] != PREFIX + "children/list":
+                continue
+            r = reply.get("result", {})
+            if "children" not in r:
+                continue
+            p = request["params"]
+            payload = p["payload"]
+            if "page" in payload:
+                token = payload["page"]
+                remaining, side = snapshots.pop((p["bindingId"], payload["epoch"], token))
+                self.assertEqual((r["epoch"], r["childApprovals"], r["notice"]), side)
+            else:
+                label = next(f["exchange"] for f in case["frames"] if f["wire"] is request)
+                reads = [f["wire"]["data"] for f in case["frames"] if f.get("exchange") == label
+                         and f["wire"].get("type") == "response"]
+                if not reads:  # An already materialized list is allowed in the ACK-buffer race sample.
+                    self.assertEqual(case["id"], "same-epoch-replay")
+                    continue
+                snapshot, = reads
+                self.assertEqual(snapshot["epoch"], r["epoch"])
+                remaining = [{k: row[k] for k in LIST_FIELDS} for row in snapshot["children"]]
+                side = (r["epoch"], r["childApprovals"], r["notice"])
+            self.assertEqual(r["children"], remaining[:len(r["children"])])
+            remaining = remaining[len(r["children"]):]
+            self.assertEqual(bool(remaining), r["nextPage"] is not None)
+            if remaining:
+                self.assertTrue(r["children"])
+                snapshots[p["bindingId"], r["epoch"], r["nextPage"]] = remaining, side
+        self.assertFalse(snapshots)
+
+    def test_native_shapes_socket_lifetimes_and_snapshots(self):
+        for case in self.cases.values():
+            with self.subTest(vector=case["id"]):
+                self.check_native(case)
+                self.check_sockets(case)
+                self.check_pages(case)
+
+    def test_registration_and_records_match_emission(self):
+        regs = self.cases["register-two-children"]
+        emitted = defaultdict(list)
+        for w in wires(regs, type="aelix_child"):
+            d = w["data"]
+            emitted[d["id"]].append(d)
+        for stages in emitted.values():
+            self.assertEqual([d["seq"] for d in stages], [1, 2, 3])
+            self.assertEqual([d["state"] for d in stages], ["starting", "starting", "running"])
+            self.assertIsNone(stages[0]["sessionId"])
+            self.assertTrue(stages[1]["sessionId"])
+            self.assertEqual(stages[1]["sessionId"], stages[2]["sessionId"])
+        open_tools = set()
+        registered = defaultdict(list)
+        for req, reply in rpc_pairs(self.cases["events-two-children"]):
+            for e in reply["result"]["events"]:
+                d = e["data"]
+                if e["event"] == "state":
+                    registered[d["id"]].append(d)
+                if e["event"] in {"tool_start", "tool_end"}:
+                    key = (d["epoch"], d["id"], d["callId"])
+                    if e["event"] == "tool_start":
+                        self.assertNotIn(key, open_tools)
+                        open_tools.add(key)
+                    else:
+                        self.assertIn(key, open_tools)
+                        open_tools.remove(key)
+        self.assertFalse(open_tools)
+        self.assertEqual(registered, emitted)
+        late, = wires(self.cases["late-original-parent"], type="aelix_child")
+        self.assertTrue(late["data"]["background"] and late["data"]["jobId"])
+        wrapping = False
+        for _, reply in rpc_pairs(self.cases["additional-event-kinds"]):
+            for e in reply["result"]["events"]:
+                if e["event"] == "wrap_up":
+                    wrapping = e["data"]["requested"]
+                elif e["event"] == "approval" and e["data"]["step"] == "asked":
+                    self.assertFalse(wrapping)
+
+    def test_review_mutations_are_rejected(self):
+        revoked = deepcopy(self.cases["revoked-queued-frame"])
+        other = self.cases["ack-coalesce-single-delivery"]
+        leaked = deepcopy(next(f for f in other["frames"] if f["wire"].get("name") == "conversation.acpExtension"))
+        leaked["socket"] = "new-tab"
+        leaked["wire"]["data"]["bindingId"] = revoked["given"]["newBinding"]
+        revoked["frames"].append(leaked)
+        with self.assertRaises(AssertionError):
+            self.check_sockets(revoked)
+
+        pages = deepcopy(self.cases["immutable-list-pages"])
+        list(rpc_pairs(pages))[-1][1]["result"]["epoch"] = "foreign"
+        with self.assertRaises(AssertionError):
+            self.check_pages(pages)
+
+        control = deepcopy(self.cases["stop-selected-child"])
+        wires(control, type="response")[0]["data"]["invented"] = True
+        with self.assertRaises(AssertionError):
+            self.check_native(control)
+
+        hints = deepcopy(other)
+        ws = wires(hints, method=PREFIX + "children/activity")[0]["params"]["payload"]
+        ws["children"][0]["state"] = "/fixture/private"
+        with self.assertRaises(AssertionError):
+            self.check_sockets(hints)
+
+    def test_permissions_across_hops(self):
+        for case in self.cases.values():
+            asks = {}
+            pending = {}
+            native = {}
+            answered = set()
+            retired = set()
+            cancelled = set()
+            for f in case["frames"]:
+                w = f["wire"]
+                with self.subTest(vector=case["id"], frame=w.get("id")):
+                    if w.get("type") == "extension_ui_request":
+                        native[w["child"]["id"] + ":" + w["tool"]["callId"]] = w
+                    elif w.get("method") == "session/request_permission":
+                        params = w["params"]
+                        card = params["toolCall"]
+                        if CHILD not in card.get("_meta", {}):
+                            continue
+                        n = native[card["toolCallId"]]
+                        child = n["child"]
+                        self.assertEqual(card["_meta"][CHILD], {k: child[k] for k in
+                                         ("id", "epoch", "profile", "jobId", "background")})
+                        self.assertEqual(card["_meta"]["parentToolCallId"], child["parentToolCallId"])
+                        self.assertEqual(card["rawInput"], n["tool"]["args"])
+                        self.assertEqual([o["kind"] for o in params["options"]], [o["kind"] for o in n["choices"]])
+                        asks[w["id"]] = (n, params)
+                    elif w.get("name") == "message.stream" and w["data"]["type"] == "acp_permission":
+                        d = w["data"]
+                        live = d["data"]
+                        card = live["tool_call"]
+                        if CHILD not in card.get("_meta", {}):
+                            continue
+                        rpc, (n, params) = next((i, v) for i, v in reversed(asks.items())
+                                                if v[1]["toolCall"]["toolCallId"] == card["tool_call_id"])
+                        projected = {{"toolCallId": "tool_call_id", "rawInput": "raw_input"}.get(k, k): v
+                                     for k, v in params["toolCall"].items()}
+                        self.assertEqual(live["session_id"], params["sessionId"])
+                        self.assertEqual(card, projected)
+                        self.assertEqual(live["options"], [{"option_id": o["optionId"], "kind": o["kind"],
+                                                            "name": o["name"]} for o in params["options"]])
+                        self.assertNotIn(d["msg_id"], pending)
+                        pending[d["msg_id"]] = (rpc, card, params["options"])
+                    elif w.get("method") == "$/cancel_request":
+                        cancelled.add(w["params"]["requestId"])
+                    elif w.get("name") == "confirmation.remove":
+                        retired.add(w["data"]["id"])
+                    elif w.get("http") == "POST" and w.get("body", {}).get("msg_id") in retired:
+                        replies = [h["wire"] for h in case["frames"] if h.get("exchange") == f["exchange"]
+                                   and "status" in h["wire"]]
+                        self.assertEqual([r["status"] for r in replies], [400])
+                    elif "status" in w and isinstance(w["body"].get("data"), list):
+                        for row in w["body"]["data"]:
+                            if CHILD not in row.get("tool_call", {}).get("_meta", {}):
+                                continue
+                            rpc, card, options = pending[row["id"]]
+                            self.assertNotIn(row["id"], retired)
+                            self.assertEqual(row["bindingId"], f["generation"])
+                            self.assertEqual((row["tool_call"], row["call_id"]), (card, card["tool_call_id"]))
+                            self.assertEqual(row["options"], [{"label": o["name"], "value": o["optionId"],
+                                                               "params": None} for o in options])
+                    elif w.get("jsonrpc") and "result" in w and w["id"] in asks:
+                        n, params = asks[w["id"]]
+                        self.assertNotIn(w["id"], answered)
+                        answered.add(w["id"])
+                        outcome = w["result"]["outcome"]
+                        if outcome["outcome"] == "selected":
+                            p_id, = [p for p, (i, _, _) in pending.items() if i == w["id"]]
+                            post = [v["wire"] for v in case["frames"][:case["frames"].index(f)]
+                                    if v["wire"].get("http") == "POST" and
+                                    v["wire"].get("body", {}).get("msg_id") == p_id][-1]
+                            self.assertNotIn(p_id, retired)
+                            self.assertNotIn(w["id"], cancelled)
+                            self.assertEqual(post["body"]["data"], outcome["optionId"])
+                            self.assertTrue(post["path"].endswith("/" + params["toolCall"]["toolCallId"].replace(":", "%3A") + "/confirm"))
+                            kind, = [o["kind"] for o in params["options"] if o["optionId"] == outcome["optionId"]]
+                            selection, = [o["id"] for o in n["choices"] if o["kind"] == kind]
+                            self.assertEqual(wires(case, id=n["id"], type="extension_ui_response"),
+                                             [{"type": "extension_ui_response", "id": n["id"], "value": selection}])
+                        else:
+                            self.assertEqual(wires(case, id=n["id"], type="extension_ui_response"),
+                                             [{"type": "extension_ui_response", "id": n["id"], "cancelled": True}])
+            self.assertEqual(set(asks), answered)
+
+    def test_limits_admission_privacy_and_notice_attribution(self):
+        for size in (262143, 262144, 262145):
+            case = self.cases[f"frame-bytes-{size}"]
+            raw, = wires(case, jsonrpc="2.0")
+            self.assertEqual(len(json.dumps(raw, separators=(",", ":"), ensure_ascii=False).encode()), size)
+            accepted = size <= 256 * 1024
+            self.assertEqual(len(wires(case, name="conversation.acpExtension")), int(accepted))
+            self.assertEqual(len(wires(case, name="conversation.acpExtensionError")), int(not accepted))
+        for name in ("logout-after-enqueue", "expired-browser", "wrong-websocket-host", "wrong-websocket-origin",
+                     "helper-on-listener", "forged-desktop-launch", "missing-confirm-csrf"):
+            frames = self.cases[name]["frames"]
+            self.assertFalse(any(f["to"] in {"acp", "native"} or "socket" in f for f in frames))
+        private = self.cases["owner-private-file-and-error"]
+        g = private["given"]
+        ask, = wires(private, method="session/request_permission")
+        self.assertEqual(ask["params"]["toolCall"]["locations"], [{"path": g["pathSentinel"]}])
+        self.assertEqual(g["pathSentinel"], g["childCwd"] + "/" + ask["params"]["toolCall"]["rawInput"]["path"])
+        for f in private["frames"]:
+            w = f["wire"]
+            if "socket" in f:
+                self.assertEqual(f["socket"], g["authorizedSocket"])
+            if "error" in w or "status" in w and w["status"] >= 400:
+                if f["from"] != "native":
+                    for token in (g["secretSentinel"], g["pathSentinel"]):
+                        self.assertNotIn(token, json.dumps(w))
+        for name in ("busy-then-idle-shared-wake", "notice-outlives-http"):
+            c = self.cases[name]
+            claim_ids = {q["id"] for q, _ in rpc_pairs(c) if q["method"] == PREFIX + "children/notices"}
+            output = wires(c, method="session/update")
+            origin_ids = {w["params"]["_meta"]["aelix/noticeTurn"]["requestId"] for w in output}
+            self.assertEqual(len(origin_ids), 1)
+            self.assertLessEqual(origin_ids, claim_ids)
+            live = [w["data"] for w in wires(c, name="message.stream")]
+            self.assertEqual(len(live), len(output))
+            self.assertEqual(len({d["turn_id"] for d in live}), 1)
+            self.assertTrue(live[0]["turn_id"])
+            saved = next(w["body"]["data"]["items"] for w in wires(c, status=200)
+                         if isinstance(w["body"].get("data"), dict) and "items" in w["body"]["data"])
+            self.assertEqual({r["id"] for r in saved}, {d["msg_id"] for d in live})
+            self.assertEqual(len(saved), len({r["id"] for r in saved}))
+            self.assertTrue(all(r["position"] == "left" and r["conversation_id"] == c["given"]["scope"]["conversationId"]
+                                for r in saved))
+        c = self.cases["busy-then-idle-shared-wake"]
+        frames = c["frames"]
+        owner = next(i for i, f in enumerate(frames) if f["wire"].get("id") == "n53" and f["to"] == "native")
+        joined = next(i for i, f in enumerate(frames) if f["wire"].get("method") == PREFIX + "children/notices"
+                      and f["wire"]["id"] == 54)
+        completed = next(i for i, f in enumerate(frames) if f["wire"].get("id") == "n53" and f["from"] == "native")
+        self.assertLess(owner, joined)
+        self.assertLess(joined, completed)
+        self.assertTrue(any(f["wire"].get("type") == "aelix_notice" for f in frames[owner:completed]))
+
+    def test_fence_receipts_and_history(self):
+        for name in ("write-fence-unproven", "write-fence-stop-only"):
+            c = self.cases[name]
+            denied = {w["body"]["method"] for w in wires(c, http="POST") if w["body"]["method"] != PREFIX + "children/list"}
+            allowed = {PREFIX + m for m in c["given"]["fencedMethods"]}
+            self.assertEqual(denied | allowed, {PREFIX + "children/" + m for m in ("steer", "wrap-up", "stop")})
+            self.assertFalse(denied & allowed)
+            self.assertEqual(len(wires(c, status=403)), len(denied))
+            self.assertEqual([w["method"] for w in wires(c, type="aelix_control") if w["method"].startswith("children/")],
+                             ["children/list"])
+        reload = self.cases["reload-reuses-child-before-dispatch"]
+        (request, reply), _ = rpc_pairs(reload)
+        old = request["params"]["payload"]
+        event, = wires(reload, type="aelix_child")
+        self.assertEqual(event["data"]["id"], old["childId"])
+        self.assertNotEqual(event["data"]["epoch"], old["epoch"])
+        self.assertEqual(reply["result"], {"accepted": False, "reason": "session-changing"})
+        self.assertEqual([w["method"] for w in wires(reload, type="aelix_control")], ["children/list"])
+
+        roll = self.cases["same-binding-epoch-receipts"]
+        original, uncertain, _, completed, unknown, duplicate, conflict, retired, unrelated = rpc_pairs(roll)
+        self.assertEqual(original[0]["params"], duplicate[0]["params"])
+        self.assertEqual(original[1]["result"], duplicate[1]["result"])
+        self.assertEqual(completed[1]["result"], {"status": "completed", "result": original[1]["result"]})
+        self.assertEqual(uncertain[1]["error"]["code"], -33100)
+        self.assertEqual(unknown[1]["result"], {"status": "unknown"})
+        self.assertEqual(conflict[1]["error"]["code"], -32602)
+        self.assertEqual(retired[1]["result"]["reason"], "stale-wake")
+        self.assertEqual(unrelated[1]["result"]["result"], roll["given"]["unrelatedReceipt"]["result"])
+        frames = roll["frames"]
+        i = next(i for i, f in enumerate(frames) if f.get("transition") == "same-worker-epoch-changed")
+        self.assertEqual([f["wire"]["method"] for f in frames[i:] if f["to"] == "native"], ["children/list"])
+
+        case = self.cases["new-worker-saved-history"]
+        first = next(r["result"] for q, r in rpc_pairs(case) if q["method"] == PREFIX + "children/list")
+        self.assertEqual([first["epoch"], first["children"][0]["id"]], case["expect"]["currentChild"])
+        late = case["frames"][-1]
+        self.assertFalse(late["apply"])
+        self.assertNotEqual(late["generation"], late["receivedOn"])
+        for c in self.cases.values():
+            for w in wires(c, status=200):
+                data = w["body"].get("data")
+                if not isinstance(data, dict) or "items" not in data:
+                    continue
+                for side, idx in (("oldest_cursor", 0), ("newest_cursor", -1)):
+                    version, token = data[side].split(".")
+                    self.assertEqual(version, "v1")
+                    key = json.loads(urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+                    self.assertEqual(key, {k: data["items"][idx][k] for k in ("created_at", "id")})
