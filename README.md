@@ -6,7 +6,7 @@ ACP 패키지는 표준 라이브러리만 사용하며, Aelix는 별도 프로�
 
 이 버전은 Aelix의 **runtime-control v1**을 필요로 합니다. 공개 `aelix==0.1.0b2`에는
 이 API가 없어 세션을 시작하지 않습니다(`-32004`). 검증 대상은
-[`runtime-reference.json`](runtime-reference.json)에 기록한 aelix-ai `v0.1.0` 공개 릴리스입니다.
+[`runtime-reference.json`](runtime-reference.json)에 기록한 aelix-ai `v0.1.1` 공개 릴리스입니다.
 이 파일의 커밋과 SHA-256을 사용해 릴리스 휠을 확인합니다.
 beta.2 Preview 내부 검증 빌드는 ACP `117cf6c9d536c4aa98b1f3a6481c12464584960c`를 그대로 씁니다.
 
@@ -39,10 +39,10 @@ beta.2 Preview 내부 검증 빌드는 ACP `117cf6c9d536c4aa98b1f3a6481c12464584
 
 ## 실행
 
-[`v0.1.0` 릴리스](https://github.com/handochan/aelix-ai/releases/tag/v0.1.0)의
+[`v0.1.1` 릴리스](https://github.com/handochan/aelix-ai/releases/tag/v0.1.1)의
 휠 4개를 같은 환경에 설치합니다. 해당 환경에 ACP를 설치하거나 독립 환경에서
 Aelix 실행 경로를 지정합니다. ACP CI와 동일하게 검증하려면 Python 3.12와 uv로
-`python scripts/test_native.py --core /absolute/path/to/fresh-v0.1.0-checkout --install-release`를 실행합니다.
+`python scripts/test_native.py --core /absolute/path/to/fresh-v0.1.1-checkout --install-release`를 실행합니다.
 
 ```sh
 python -m pip install /absolute/path/to/aelix-acp
@@ -172,9 +172,9 @@ PYTHONPATH=src:tests python -m unittest discover -s tests -v
 # 모듈 하나만: tests/support.py를 가져오므로 tests도 경로에 둡니다.
 PYTHONPATH=src:tests python -m unittest tests.test_children -v
 
-# 공개 릴리스 휠 검증. 새 v0.1.0 체크아웃, Python 3.12와 uv를 사용합니다.
+# 공개 릴리스 휠 검증. 새 v0.1.1 체크아웃, Python 3.12와 uv를 사용합니다.
 # 휠과 SHA256SUMS를 확인한 뒤 로컬 합성 모델과 임시 MCP로 실제 프로세스를 테스트합니다.
-python scripts/test_native.py --core /absolute/path/to/fresh-v0.1.0-checkout --install-release
+python scripts/test_native.py --core /absolute/path/to/fresh-v0.1.1-checkout --install-release
 
 # 개발 전용. 고정된 native 소스 workspace에 uv sync --all-packages를 실행한 뒤 사용합니다.
 python scripts/test_native.py --core /absolute/path/to/aelix-ai --check-ref
