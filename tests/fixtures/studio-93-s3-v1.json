@@ -1,0 +1,5233 @@
+[
+{
+  "id": "h2-full",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": 1,
+          "clientCapabilities": {"_meta":{"aelix/nestedToolCalls":true,"aelix/notices":true,"aelix/childApprovals":true,"aelix/sessionRelay":{"version":1,"notifications":true}}}
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "agentInfo": {"name":"aelix-acp","version":"0.2.0a1"},
+          "protocolVersion": 1,
+          "agentCapabilities": {
+            "loadSession": true,
+            "_meta": {
+              "aelix/sessionRelay": {
+                "version": 1,
+                "requests": [
+                  "_aelix/session/input/state",
+                  "_aelix/session/input/steer",
+                  "_aelix/session/input/follow-up",
+                  "_aelix/session/requests/lookup",
+                  "_aelix/session/profiles/list",
+                  "_aelix/session/profiles/show",
+                  "_aelix/session/profiles/use",
+                  "_aelix/session/tools/set-active",
+                  "_aelix/session/selections/list",
+                  "_aelix/session/selections/set",
+                  "_aelix/session/children/list",
+                  "_aelix/session/children/events",
+                  "_aelix/session/children/steer",
+                  "_aelix/session/children/wrap-up",
+                  "_aelix/session/children/stop",
+                  "_aelix/session/children/notices"
+                ],
+                "notifications": ["_aelix/session/children/activity","_aelix/session/children/notice"]
+              }
+            }
+          },
+          "authMethods": []
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n3",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "version": 1,
+          "methods": [
+            "commands/run",
+            "commands/cancel",
+            "resources/list",
+            "resources/reload",
+            "tools/set_active",
+            "ui/enable",
+            "mcp/configure",
+            "mcp/status",
+            "extensions/list",
+            "sessions/branch",
+            "permissions/get",
+            "permissions/set",
+            "permissions/evaluate",
+            "agents/run",
+            "children/list",
+            "children/events",
+            "children/steer",
+            "children/wrap_up",
+            "children/stop",
+            "children/notices",
+            "children/resume",
+            "transcript/list",
+            "agents/list",
+            "agents/show",
+            "agents/use",
+            "selections/list",
+            "selections/set"
+          ],
+          "permissionModes": ["default","auto-accept-edits","plan","yolo","auto"],
+          "thinkingLevels": ["off"],
+          "activeAgent": null,
+          "subagentsEnabled": true,
+          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+        }
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true,"childApprovals":true}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true,"childApprovals":true}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "s-42",
+          "_meta": {
+            "aelix/sessionRelay": {
+              "bindingId": "b-21",
+              "requests": [
+                "_aelix/session/input/state",
+                "_aelix/session/input/steer",
+                "_aelix/session/input/follow-up",
+                "_aelix/session/requests/lookup",
+                "_aelix/session/profiles/list",
+                "_aelix/session/profiles/show",
+                "_aelix/session/profiles/use",
+                "_aelix/session/tools/set-active",
+                "_aelix/session/selections/list",
+                "_aelix/session/selections/set",
+                "_aelix/session/children/list",
+                "_aelix/session/children/events",
+                "_aelix/session/children/steer",
+                "_aelix/session/children/wrap-up",
+                "_aelix/session/children/stop",
+                "_aelix/session/children/notices"
+              ],
+              "notifications": ["_aelix/session/children/activity","_aelix/session/children/notice"]
+            }
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "version": 1,
+            "bindingId": "b-21",
+            "requests": [
+              "_aelix/session/input/state",
+              "_aelix/session/input/steer",
+              "_aelix/session/input/follow-up",
+              "_aelix/session/requests/lookup",
+              "_aelix/session/profiles/list",
+              "_aelix/session/profiles/show",
+              "_aelix/session/profiles/use",
+              "_aelix/session/tools/set-active",
+              "_aelix/session/selections/list",
+              "_aelix/session/selections/set",
+              "_aelix/session/children/list",
+              "_aelix/session/children/events",
+              "_aelix/session/children/steer",
+              "_aelix/session/children/wrap-up",
+              "_aelix/session/children/stop",
+              "_aelix/session/children/notices"
+            ],
+            "notifications": ["_aelix/session/children/activity","_aelix/session/children/notice"]
+          }
+        },
+        "headers": {"Cache-Control":"no-store"}
+      }
+    }
+  ],
+  "expect": {
+    "s3Requests": [
+      "_aelix/session/children/list",
+      "_aelix/session/children/events",
+      "_aelix/session/children/steer",
+      "_aelix/session/children/wrap-up",
+      "_aelix/session/children/stop",
+      "_aelix/session/children/notices"
+    ],
+    "s3Notifications": ["_aelix/session/children/activity","_aelix/session/children/notice"],
+    "childApprovals": true,
+    "genericClientActions": false
+  }
+},
+{
+  "id": "relay-absent",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"_meta":{}}}}},
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"agentInfo":{"name":"aelix-acp","version":"0.2.0a1"},"protocolVersion":1,"agentCapabilities":{"loadSession":true,"_meta":{}},"authMethods":[]}
+      }
+    },
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{}}}},
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {"from":"native","to":"acp","wire":{"$fixture":"h2-full#/frames/4/wire"}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-42","_meta":{}}}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"status":409,"body":{"success":false,"error":"ACP extensions are unavailable","code":"EXT_UNAVAILABLE"}}}
+  ],
+  "expect": {"s3Requests":[],"s3Notifications":[],"childApprovals":false,"genericClientActions":false}
+},
+{
+  "id": "h1-request-only",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion":1,"clientCapabilities":{"_meta":{"aelix/sessionRelay":{"version":1,"notifications":false}}}}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "agentInfo": {"name":"aelix-acp","version":"0.2.0a1"},
+          "protocolVersion": 1,
+          "agentCapabilities": {
+            "loadSession": true,
+            "_meta": {
+              "aelix/sessionRelay": {
+                "version": 1,
+                "requests": [
+                  "_aelix/session/input/state",
+                  "_aelix/session/input/steer",
+                  "_aelix/session/input/follow-up",
+                  "_aelix/session/requests/lookup",
+                  "_aelix/session/profiles/list",
+                  "_aelix/session/profiles/show",
+                  "_aelix/session/profiles/use",
+                  "_aelix/session/tools/set-active",
+                  "_aelix/session/selections/list",
+                  "_aelix/session/selections/set"
+                ],
+                "notifications": []
+              }
+            }
+          },
+          "authMethods": []
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {"from":"native","to":"acp","wire":{"$fixture":"h2-full#/frames/4/wire"}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-42","_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "version": 1,
+            "bindingId": "b-21",
+            "requests": [
+              "_aelix/session/input/state",
+              "_aelix/session/input/steer",
+              "_aelix/session/input/follow-up",
+              "_aelix/session/requests/lookup",
+              "_aelix/session/profiles/list",
+              "_aelix/session/profiles/show",
+              "_aelix/session/profiles/use",
+              "_aelix/session/tools/set-active",
+              "_aelix/session/selections/list",
+              "_aelix/session/selections/set"
+            ],
+            "notifications": []
+          }
+        },
+        "headers": {"Cache-Control":"no-store"}
+      }
+    }
+  ],
+  "expect": {"s3Requests":[],"s3Notifications":[],"childApprovals":false,"genericClientActions":false}
+},
+{
+  "id": "h2-legacy-acp",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion":1,"clientCapabilities":{"_meta":{"aelix/sessionRelay":{"version":1,"notifications":true}}}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"$fixture":"h1-request-only#/frames/1/wire"}},
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {"from":"native","to":"acp","wire":{"$fixture":"h2-full#/frames/4/wire"}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-42","_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h1-request-only#/frames/7/wire"}}
+  ],
+  "expect": {"s3Requests":[],"s3Notifications":[],"childApprovals":false,"genericClientActions":false}
+},
+{
+  "id": "missing-effective-echo",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion":1,"clientCapabilities":{"_meta":{"aelix/sessionRelay":{"version":1,"notifications":true}}}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/1/wire"}},
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {"from":"native","to":"acp","wire":{"$fixture":"h2-full#/frames/4/wire"}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-42","_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"status":409,"body":{"success":false,"error":"ACP extensions are unavailable","code":"EXT_UNAVAILABLE"}}}
+  ],
+  "expect": {"s3Requests":[],"s3Notifications":[],"childApprovals":false,"genericClientActions":false}
+},
+{
+  "id": "delegation-off-jobs-only",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {"from":"host","to":"acp","wire":{"$fixture":"h2-full#/frames/0/wire"}},
+    {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/1/wire"}},
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n3",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "version": 1,
+          "methods": [
+            "commands/run",
+            "commands/cancel",
+            "resources/list",
+            "resources/reload",
+            "tools/set_active",
+            "ui/enable",
+            "mcp/configure",
+            "mcp/status",
+            "extensions/list",
+            "sessions/branch",
+            "children/notices",
+            "permissions/get",
+            "permissions/set",
+            "permissions/evaluate",
+            "agents/list",
+            "agents/show",
+            "agents/use",
+            "selections/list",
+            "selections/set"
+          ],
+          "permissionModes": ["default","auto-accept-edits","plan","yolo","auto"],
+          "thinkingLevels": ["off"],
+          "activeAgent": null,
+          "subagentsEnabled": false,
+          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "s-42",
+          "_meta": {
+            "aelix/sessionRelay": {
+              "bindingId": "b-21",
+              "requests": {"$fixture":"h1-request-only#/frames/1/wire/result/agentCapabilities/_meta/aelix~1sessionRelay/requests"},
+              "notifications": []
+            }
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h1-request-only#/frames/7/wire"}}
+  ],
+  "expect": {"s3Requests":[],"s3Notifications":[],"childApprovals":false,"genericClientActions":false}
+},
+{
+  "id": "old-native-no-children",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {"from":"host","to":"acp","wire":{"$fixture":"h2-full#/frames/0/wire"}},
+    {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/1/wire"}},
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n3",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "version": 1,
+          "methods": [
+            "commands/run",
+            "commands/cancel",
+            "resources/list",
+            "resources/reload",
+            "tools/set_active",
+            "ui/enable",
+            "mcp/configure",
+            "mcp/status",
+            "extensions/list",
+            "sessions/branch",
+            "permissions/get",
+            "permissions/set",
+            "permissions/evaluate",
+            "agents/list",
+            "agents/show",
+            "agents/use",
+            "selections/list",
+            "selections/set"
+          ],
+          "permissionModes": ["default","auto-accept-edits","plan","yolo","auto"],
+          "thinkingLevels": ["off"],
+          "activeAgent": null,
+          "subagentsEnabled": false,
+          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"$fixture":"delegation-off-jobs-only#/frames/5/wire"}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h1-request-only#/frames/7/wire"}}
+  ],
+  "expect": {"s3Requests":[],"s3Notifications":[],"childApprovals":false,"genericClientActions":false}
+},
+{
+  "id": "no-job-service",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {"from":"host","to":"acp","wire":{"$fixture":"h2-full#/frames/0/wire"}},
+    {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/1/wire"}},
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n3",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "version": 1,
+          "methods": [
+            "commands/run",
+            "commands/cancel",
+            "resources/list",
+            "resources/reload",
+            "tools/set_active",
+            "ui/enable",
+            "mcp/configure",
+            "mcp/status",
+            "extensions/list",
+            "sessions/branch",
+            "permissions/get",
+            "permissions/set",
+            "permissions/evaluate",
+            "agents/run",
+            "children/list",
+            "children/events",
+            "children/steer",
+            "children/wrap_up",
+            "children/stop",
+            "children/resume",
+            "transcript/list",
+            "agents/list",
+            "agents/show",
+            "agents/use",
+            "selections/list",
+            "selections/set"
+          ],
+          "permissionModes": ["default","auto-accept-edits","plan","yolo","auto"],
+          "thinkingLevels": ["off"],
+          "activeAgent": null,
+          "subagentsEnabled": true,
+          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+        }
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true,"childApprovals":true}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true,"childApprovals":true}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "s-42",
+          "_meta": {
+            "aelix/sessionRelay": {
+              "bindingId": "b-21",
+              "requests": [
+                "_aelix/session/input/state",
+                "_aelix/session/input/steer",
+                "_aelix/session/input/follow-up",
+                "_aelix/session/requests/lookup",
+                "_aelix/session/profiles/list",
+                "_aelix/session/profiles/show",
+                "_aelix/session/profiles/use",
+                "_aelix/session/tools/set-active",
+                "_aelix/session/selections/list",
+                "_aelix/session/selections/set",
+                "_aelix/session/children/list",
+                "_aelix/session/children/events",
+                "_aelix/session/children/steer",
+                "_aelix/session/children/wrap-up",
+                "_aelix/session/children/stop"
+              ],
+              "notifications": ["_aelix/session/children/activity"]
+            }
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "version": 1,
+            "bindingId": "b-21",
+            "requests": [
+              "_aelix/session/input/state",
+              "_aelix/session/input/steer",
+              "_aelix/session/input/follow-up",
+              "_aelix/session/requests/lookup",
+              "_aelix/session/profiles/list",
+              "_aelix/session/profiles/show",
+              "_aelix/session/profiles/use",
+              "_aelix/session/tools/set-active",
+              "_aelix/session/selections/list",
+              "_aelix/session/selections/set",
+              "_aelix/session/children/list",
+              "_aelix/session/children/events",
+              "_aelix/session/children/steer",
+              "_aelix/session/children/wrap-up",
+              "_aelix/session/children/stop"
+            ],
+            "notifications": ["_aelix/session/children/activity"]
+          }
+        },
+        "headers": {"Cache-Control":"no-store"}
+      }
+    }
+  ],
+  "expect": {
+    "s3Requests": [
+      "_aelix/session/children/list",
+      "_aelix/session/children/events",
+      "_aelix/session/children/steer",
+      "_aelix/session/children/wrap-up",
+      "_aelix/session/children/stop"
+    ],
+    "s3Notifications": ["_aelix/session/children/activity"],
+    "childApprovals": true,
+    "genericClientActions": false
+  }
+},
+{
+  "id": "approval-opt-out",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": 1,
+          "clientCapabilities": {"_meta":{"aelix/nestedToolCalls":true,"aelix/notices":true,"aelix/sessionRelay":{"version":1,"notifications":true}}}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/1/wire"}},
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {"from":"native","to":"acp","wire":{"$fixture":"h2-full#/frames/4/wire"}},
+    {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/7/wire"}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h2-full#/frames/9/wire"}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":5,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n5","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n5","command":"aelix_control","success":true,"data":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":5,"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":false,"notice":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":false,"notice":null}}}
+      }
+    }
+  ],
+  "expect": {
+    "s3Requests": [
+      "_aelix/session/children/list",
+      "_aelix/session/children/events",
+      "_aelix/session/children/steer",
+      "_aelix/session/children/wrap-up",
+      "_aelix/session/children/stop",
+      "_aelix/session/children/notices"
+    ],
+    "s3Notifications": ["_aelix/session/children/activity","_aelix/session/children/notice"],
+    "childApprovals": false,
+    "genericClientActions": false
+  }
+},
+{
+  "id": "approval-bind-refused",
+  "area": "negotiation",
+  "given": {"builtIn":true,"runningInput":true},
+  "frames": [
+    {"from":"host","to":"acp","wire":{"$fixture":"h2-full#/frames/0/wire"}},
+    {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/1/wire"}},
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-21"}}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n3",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "version": 1,
+          "methods": [
+            "commands/run",
+            "commands/cancel",
+            "resources/list",
+            "resources/reload",
+            "tools/set_active",
+            "ui/enable",
+            "mcp/configure",
+            "mcp/status",
+            "extensions/list",
+            "sessions/branch",
+            "agents/run",
+            "children/list",
+            "children/events",
+            "children/steer",
+            "children/wrap_up",
+            "children/stop",
+            "children/notices",
+            "children/resume",
+            "transcript/list",
+            "agents/list",
+            "agents/show",
+            "agents/use",
+            "selections/list",
+            "selections/set"
+          ],
+          "permissionModes": [],
+          "thinkingLevels": ["off"],
+          "activeAgent": null,
+          "subagentsEnabled": true,
+          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+        }
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true,"childApprovals":true}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true,"childApprovals":false}}
+    },
+    {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/7/wire"}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h2-full#/frames/9/wire"}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":5,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n5","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n5","command":"aelix_control","success":true,"data":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":5,"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":false,"notice":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":false,"notice":null}}}
+      }
+    }
+  ],
+  "expect": {
+    "s3Requests": [
+      "_aelix/session/children/list",
+      "_aelix/session/children/events",
+      "_aelix/session/children/steer",
+      "_aelix/session/children/wrap-up",
+      "_aelix/session/children/stop",
+      "_aelix/session/children/notices"
+    ],
+    "s3Notifications": ["_aelix/session/children/activity","_aelix/session/children/notice"],
+    "childApprovals": false,
+    "genericClientActions": false
+  }
+},
+{
+  "id": "register-two-children",
+  "area": "records",
+  "given": {"parentToolCalls":["call-1"],"nested":true},
+  "frames": [
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "aelix_child",
+        "event": "state",
+        "data": {
+          "id": "sub-a",
+          "seq": 1,
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "state": "running",
+          "profile": "worker",
+          "sessionId": "child-sub-a",
+          "jobId": null,
+          "parentToolCallId": "call-1",
+          "background": false,
+          "wrappingUp": false
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "s-42",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-1",
+            "_meta": {
+              "aelix/subagents": {
+                "version": 1,
+                "children": [
+                  {
+                    "id": "sub-a",
+                    "profile": "worker",
+                    "state": "running",
+                    "wrappingUp": false,
+                    "lastText": null,
+                    "currentTool": null,
+                    "end": null,
+                    "event": null,
+                    "model": null,
+                    "provider": null,
+                    "tokens": 0,
+                    "elapsedMs": 0,
+                    "cost": 0.0
+                  }
+                ]
+              },
+              "aelix/child": {"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":1,"event":"state"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "message-1",
+          "turn_id": "turn-2",
+          "type": "acp_tool_call",
+          "hidden": false,
+          "data": {
+            "session_id": "s-42",
+            "update": {"session_update":"tool_call_update","tool_call_id":"call-1"},
+            "_meta": {
+              "aelix/subagents": {
+                "version": 1,
+                "children": [
+                  {
+                    "id": "sub-a",
+                    "profile": "worker",
+                    "state": "running",
+                    "wrappingUp": false,
+                    "lastText": null,
+                    "currentTool": null,
+                    "end": null,
+                    "event": null,
+                    "model": null,
+                    "provider": null,
+                    "tokens": 0,
+                    "elapsedMs": 0,
+                    "cost": 0.0
+                  }
+                ]
+              },
+              "aelix/child": {"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":1,"event":"state"}
+            }
+          },
+          "user_id": "owner-1"
+        }
+      }
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "aelix_child",
+        "event": "state",
+        "data": {
+          "id": "sub-b",
+          "seq": 1,
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "state": "running",
+          "profile": "worker",
+          "sessionId": "child-sub-b",
+          "jobId": null,
+          "parentToolCallId": null,
+          "background": false,
+          "wrappingUp": false
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "s-42",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "aelix-child:sub-b",
+            "kind": "other",
+            "title": "agent worker",
+            "status": "in_progress",
+            "_meta": {"aelix/child":{"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":1,"event":"state"}}
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "message-1",
+          "turn_id": "turn-2",
+          "type": "acp_tool_call",
+          "hidden": false,
+          "data": {
+            "session_id": "s-42",
+            "update": {"session_update":"tool_call","tool_call_id":"aelix-child:sub-b","kind":"execute","title":"agent worker","status":"in_progress"},
+            "_meta": {"aelix/child":{"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":1,"event":"state"}}
+          },
+          "user_id": "owner-1"
+        }
+      }
+    }
+  ],
+  "expect": {"parentCards":{"sub-a":"call-1","sub-b":"aelix-child:sub-b"},"registrationWrites":0}
+},
+{
+  "id": "immutable-list-pages",
+  "area": "records",
+  "given": {"testPageRows":1},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":10,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n10","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n10",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "children": [
+            {
+              "id": "sub-a",
+              "parentToolCallId": "call-1",
+              "profile": "worker",
+              "state": "running",
+              "end": null,
+              "seq": 2,
+              "lowSeq": 1,
+              "currentTool": null,
+              "elapsedMs": 1,
+              "tokens": 0,
+              "cost": 0,
+              "model": null,
+              "provider": null,
+              "activity": [],
+              "lastText": null,
+              "stuck": null,
+              "wrappingUp": false,
+              "approval": null,
+              "sessionId": "child-sub-a",
+              "jobId": null,
+              "background": false
+            },
+            {
+              "id": "sub-b",
+              "parentToolCallId": null,
+              "profile": "worker",
+              "state": "running",
+              "end": null,
+              "seq": 4,
+              "lowSeq": 1,
+              "currentTool": null,
+              "elapsedMs": 1,
+              "tokens": 0,
+              "cost": 0,
+              "model": null,
+              "provider": null,
+              "activity": [],
+              "lastText": null,
+              "stuck": null,
+              "wrappingUp": false,
+              "approval": null,
+              "sessionId": "child-sub-b",
+              "jobId": null,
+              "background": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "children": [{"id":"sub-a","parentToolCallId":"call-1","profile":"worker","state":"running","end":null,"seq":2,"lowSeq":1}],
+          "nextPage": "page-a1",
+          "childApprovals": true,
+          "notice": null
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "children": [{"id":"sub-a","parentToolCallId":"call-1","profile":"worker","state":"running","end":null,"seq":2,"lowSeq":1}],
+              "nextPage": "page-a1",
+              "childApprovals": true,
+              "notice": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/children/list","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","page":"page-a1"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "_aelix/session/children/list",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","page":"page-a1"}}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "children": [{"id":"sub-b","parentToolCallId":null,"profile":"worker","state":"running","end":null,"seq":4,"lowSeq":1}],
+          "nextPage": null,
+          "childApprovals": true,
+          "notice": null
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "children": [{"id":"sub-b","parentToolCallId":null,"profile":"worker","state":"running","end":null,"seq":4,"lowSeq":1}],
+              "nextPage": null,
+              "childApprovals": true,
+              "notice": null
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {"nativeListReads":1,"ids":["sub-a","sub-b"]}
+},
+{
+  "id": "events-two-children",
+  "area": "records",
+  "given": {"testPageEvents":2},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/children/events","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a"}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n12","method":"children/events","params":{"id":"sub-a"}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n12",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"state","data":{"$fixture":"register-two-children#/frames/0/wire/data"}},
+            {"event":"text","data":{"id":"sub-a","seq":2,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture progress A"}}
+          ],
+          "nextSeq": 3,
+          "lowSeq": 1,
+          "gap": false
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"state","data":{"$fixture":"register-two-children#/frames/0/wire/data"}},
+            {"event":"text","data":{"id":"sub-a","seq":2,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture progress A"}}
+          ],
+          "nextSeq": 3,
+          "lowSeq": 1,
+          "gap": false,
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [
+                {"event":"state","data":{"$fixture":"register-two-children#/frames/0/wire/data"}},
+                {"event":"text","data":{"id":"sub-a","seq":2,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture progress A"}}
+              ],
+              "nextSeq": 3,
+              "lowSeq": 1,
+              "gap": false,
+              "hasMore": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/events",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":1}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 13,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":1}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n13","method":"children/events","params":{"id":"sub-b","afterSeq":1}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n13",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"text","data":{"id":"sub-b","seq":2,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture progress B"}},
+            {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}},
+            {"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}}
+          ],
+          "nextSeq": 5,
+          "lowSeq": 1,
+          "gap": false
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 13,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"text","data":{"id":"sub-b","seq":2,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture progress B"}},
+            {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}}
+          ],
+          "nextSeq": 5,
+          "lowSeq": 1,
+          "gap": false,
+          "hasMore": true
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [
+                {"event":"text","data":{"id":"sub-b","seq":2,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture progress B"}},
+                {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}}
+              ],
+              "nextSeq": 5,
+              "lowSeq": 1,
+              "gap": false,
+              "hasMore": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/events",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":3}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 14,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":3}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n14","method":"children/events","params":{"id":"sub-b","afterSeq":3}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n14",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [{"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}}],
+          "nextSeq": 5,
+          "lowSeq": 1,
+          "gap": false
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 14,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [{"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}}],
+          "nextSeq": 5,
+          "lowSeq": 1,
+          "gap": false,
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [{"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}}],
+              "nextSeq": 5,
+              "lowSeq": 1,
+              "gap": false,
+              "hasMore": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {"cursors":{"sub-a":2,"sub-b":4},"toolCallId":"sub-b:t9"}
+},
+{
+  "id": "nested-tool-lifetime",
+  "area": "records",
+  "given": {"parentCard":"aelix-child:sub-b"},
+  "frames": [
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "aelix_child",
+        "event": "tool_start",
+        "data": {"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "s-42",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "sub-b:t9",
+            "_meta": {"parentToolCallId":"aelix-child:sub-b","aelix/child":{"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":3,"event":"tool_start"}},
+            "title": "write",
+            "kind": "edit",
+            "status": "in_progress"
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "message-1",
+          "turn_id": "turn-2",
+          "type": "acp_tool_call",
+          "hidden": false,
+          "data": {
+            "session_id": "s-42",
+            "update": {"session_update":"tool_call","tool_call_id":"sub-b:t9","title":"write","kind":"edit","status":"in_progress"},
+            "_meta": {"parentToolCallId":"aelix-child:sub-b","aelix/child":{"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":3,"event":"tool_start"}}
+          },
+          "user_id": "owner-1"
+        }
+      }
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"aelix_child","event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "s-42",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "sub-b:t9",
+            "_meta": {"parentToolCallId":"aelix-child:sub-b","aelix/child":{"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":4,"event":"tool_end"}},
+            "status": "completed"
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "message-1",
+          "turn_id": "turn-2",
+          "type": "acp_tool_call",
+          "hidden": false,
+          "data": {
+            "session_id": "s-42",
+            "update": {"session_update":"tool_call_update","tool_call_id":"sub-b:t9","status":"completed"},
+            "_meta": {"parentToolCallId":"aelix-child:sub-b","aelix/child":{"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":4,"event":"tool_end"}}
+          },
+          "user_id": "owner-1"
+        }
+      }
+    }
+  ],
+  "expect": {"callId":"sub-b:t9","terminalUpdates":1}
+},
+{
+  "id": "late-original-parent",
+  "area": "records",
+  "given": {"activeTurn":"turn-2","activeParentToolCallId":"call-2","completedParentToolCallId":"call-1"},
+  "frames": [
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "aelix_child",
+        "event": "state",
+        "data": {
+          "id": "sub-a",
+          "seq": 3,
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "state": "done",
+          "profile": "worker",
+          "sessionId": "child-sub-a",
+          "jobId": null,
+          "parentToolCallId": "call-1",
+          "background": false,
+          "wrappingUp": false,
+          "end": "completed",
+          "outcome": "ok",
+          "reason": null,
+          "note": null
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "s-42",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-1",
+            "_meta": {
+              "aelix/subagents": {
+                "version": 1,
+                "children": [
+                  {
+                    "id": "sub-a",
+                    "profile": "worker",
+                    "state": "done",
+                    "wrappingUp": false,
+                    "lastText": "Fixture progress A",
+                    "currentTool": null,
+                    "end": "completed",
+                    "event": null,
+                    "model": null,
+                    "provider": null,
+                    "tokens": 0,
+                    "elapsedMs": 0,
+                    "cost": 0.0
+                  }
+                ]
+              },
+              "aelix/child": {"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":3,"event":"state","end":"completed"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "message-1",
+          "turn_id": "turn-2",
+          "type": "acp_tool_call",
+          "hidden": false,
+          "data": {
+            "session_id": "s-42",
+            "update": {"session_update":"tool_call_update","tool_call_id":"call-1"},
+            "_meta": {
+              "aelix/subagents": {
+                "version": 1,
+                "children": [
+                  {
+                    "id": "sub-a",
+                    "profile": "worker",
+                    "state": "done",
+                    "wrappingUp": false,
+                    "lastText": "Fixture progress A",
+                    "currentTool": null,
+                    "end": "completed",
+                    "event": null,
+                    "model": null,
+                    "provider": null,
+                    "tokens": 0,
+                    "elapsedMs": 0,
+                    "cost": 0.0
+                  }
+                ]
+              },
+              "aelix/child": {"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":3,"event":"state","end":"completed"}
+            }
+          },
+          "user_id": "owner-1"
+        }
+      }
+    }
+  ],
+  "expect": {"storedParentToolCallId":"call-1","reopenedParentTurns":0}
+},
+{
+  "id": "steer-selected-child",
+  "area": "control",
+  "given": {"activeTurn":"session/prompt","liveChildren":["sub-a","sub-b"],"dispatchFenceProven":true},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/steer",
+          "payload": {
+            "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+            "childId": "sub-a",
+            "text": "Fixture steer",
+            "mode": "steer",
+            "requestId": "019aa111-0000-7000-8000-000000000031"
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 31,
+        "method": "_aelix/session/children/steer",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {
+            "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+            "childId": "sub-a",
+            "text": "Fixture steer",
+            "mode": "steer",
+            "requestId": "019aa111-0000-7000-8000-000000000031"
+          }
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "native",
+      "wire": {"type":"aelix_control","id":"n31","method":"children/steer","params":{"id":"sub-a","text":"Fixture steer","mode":"steer"}}
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n31",
+        "command": "aelix_control",
+        "success": true,
+        "data": {"outcome":"queued","phase":"streaming","verb":"steer","ended":false,"reason":null}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":31,"result":{"outcome":"queued","phase":"streaming","verb":"steer","ended":false,"reason":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":200,"body":{"success":true,"data":{"result":{"outcome":"queued","phase":"streaming","verb":"steer","ended":false,"reason":null}}}}
+    }
+  ],
+  "expect": {"nativeTargets":["sub-a"],"otherChildWrites":0}
+},
+{
+  "id": "wrap-up-wire-only",
+  "area": "control",
+  "given": {"activeTurn":"agents/run","liveChildren":["sub-a","sub-b"],"dispatchFenceProven":true},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/wrap-up",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000032"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 32,
+        "method": "_aelix/session/children/wrap-up",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000032"}
+        }
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n32","method":"children/wrap_up","params":{"id":"sub-b"}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n32",
+        "command": "aelix_control",
+        "success": true,
+        "data": {"outcome":"queued","phase":"streaming","verb":"wrap_up","ended":false,"reason":null}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":32,"result":{"outcome":"queued","phase":"streaming","verb":"wrap_up","ended":false,"reason":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":200,"body":{"success":true,"data":{"result":{"outcome":"queued","phase":"streaming","verb":"wrap_up","ended":false,"reason":null}}}}
+    }
+  ],
+  "expect": {"nativeTargets":["sub-b"],"otherChildWrites":0}
+},
+{
+  "id": "stop-selected-child",
+  "area": "control",
+  "given": {"activeTurn":"session/prompt","liveChildren":["sub-a","sub-b"],"dispatchFenceProven":true},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000033"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 33,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000033"}
+        }
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n33","method":"children/stop","params":{"id":"sub-b"}}},
+    {"from":"native","to":"acp","wire":{"type":"response","id":"n33","command":"aelix_control","success":true,"data":{"state":"running"}}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":33,"result":{"state":"running"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"state":"running"}}}}}
+  ],
+  "expect": {"nativeTargets":["sub-b"],"otherChildWrites":0}
+},
+{
+  "id": "follow-up-mode",
+  "area": "control",
+  "given": {"activeTurn":"agents/run","liveChildren":["sub-a","sub-b"],"dispatchFenceProven":true},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/steer",
+          "payload": {
+            "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+            "childId": "sub-b",
+            "text": "Fixture follow-up",
+            "mode": "follow_up",
+            "requestId": "019aa111-0000-7000-8000-000000000034"
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 34,
+        "method": "_aelix/session/children/steer",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {
+            "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+            "childId": "sub-b",
+            "text": "Fixture follow-up",
+            "mode": "follow_up",
+            "requestId": "019aa111-0000-7000-8000-000000000034"
+          }
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "native",
+      "wire": {"type":"aelix_control","id":"n34","method":"children/steer","params":{"id":"sub-b","text":"Fixture follow-up","mode":"follow_up"}}
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n34",
+        "command": "aelix_control",
+        "success": true,
+        "data": {"outcome":"queued","phase":"streaming","verb":"follow_up","ended":false,"reason":null}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":34,"result":{"outcome":"queued","phase":"streaming","verb":"follow_up","ended":false,"reason":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":200,"body":{"success":true,"data":{"result":{"outcome":"queued","phase":"streaming","verb":"follow_up","ended":false,"reason":null}}}}
+    }
+  ],
+  "expect": {"nativeTargets":["sub-b"],"otherChildWrites":0}
+},
+{
+  "id": "native-not-sent",
+  "area": "control",
+  "given": {"dispatchFenceProven":true},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/steer",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","text":"Fixture steer","requestId":"019aa111-0000-7000-8000-000000000035"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 35,
+        "method": "_aelix/session/children/steer",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","text":"Fixture steer","requestId":"019aa111-0000-7000-8000-000000000035"}
+        }
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n35","method":"children/steer","params":{"id":"sub-a","text":"Fixture steer"}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n35",
+        "command": "aelix_control",
+        "success": true,
+        "data": {"outcome":"not_sent","phase":null,"verb":"steer","ended":false,"reason":null}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":35,"result":{"outcome":"not_sent","phase":null,"verb":"steer","ended":false,"reason":null}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":200,"body":{"success":true,"data":{"result":{"outcome":"not_sent","phase":null,"verb":"steer","ended":false,"reason":null}}}}
+    }
+  ],
+  "expect": {"nativeCalls":1,"childDeliveries":0}
+},
+{
+  "id": "duplicate-and-lookup",
+  "area": "control",
+  "given": {"dispatchFenceProven":true},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000036"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 36,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000036"}
+        }
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n36","method":"children/stop","params":{"id":"sub-b"}}},
+    {"from":"native","to":"acp","wire":{"type":"response","id":"n36","command":"aelix_control","success":true,"data":{"state":"stopped"}}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":36,"result":{"state":"stopped"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"state":"stopped"}}}}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000036"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 37,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000036"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":37,"result":{"state":"stopped"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"state":"stopped"}}}}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/requests/lookup","payload":{"requestId":"019aa111-0000-7000-8000-000000000036"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 38,
+        "method": "_aelix/session/requests/lookup",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000036"}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":38,"result":{"status":"completed","result":{"state":"stopped"}}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"status":"completed","result":{"state":"stopped"}}}}}}
+  ],
+  "expect": {"nativeCalls":1}
+},
+{
+  "id": "ack-coalesce-single-delivery",
+  "area": "delivery",
+  "given": {"connected":["tab-1","tab-2","unsubscribed","other-parent"],"relaySeq":0},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":0}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-2",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-2",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":0}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":0}}
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"aelix_child","event":"text","data":{"id":"sub-a","seq":2,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture progress A"}}
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"aelix_child","event":"text","data":{"id":"sub-b","seq":2,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture progress B"}}
+    },
+    {"from":"native","to":"acp","wire":{"$fixture":"late-original-parent#/frames/0/wire"}},
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "_aelix/session/children/activity",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {
+            "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+            "children": [{"id":"sub-a","state":"done","end":"completed","seq":3},{"id":"sub-b","state":"running","end":null,"seq":2}]
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 1,
+          "method": "_aelix/session/children/activity",
+          "payload": {
+            "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+            "children": [{"id":"sub-a","state":"done","end":"completed","seq":3},{"id":"sub-b","state":"running","end":null,"seq":2}]
+          }
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-2",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 1,
+          "method": "_aelix/session/children/activity",
+          "payload": {
+            "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+            "children": [{"id":"sub-a","state":"done","end":"completed","seq":3},{"id":"sub-b","state":"running","end":null,"seq":2}]
+          }
+        }
+      }
+    },
+    {"from":"native","to":"acp","wire":{"type":"aelix_notice","event":"queued","data":{}}},
+    {"from":"native","to":"acp","wire":{"type":"aelix_notice","event":"queued","data":{}}},
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "_aelix/session/children/notice",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"event":"queued","data":{},"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 2,
+          "method": "_aelix/session/children/notice",
+          "payload": {"event":"queued","data":{},"requestId":"019aa111-0000-7000-8000-000000000040"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-2",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 2,
+          "method": "_aelix/session/children/notice",
+          "payload": {"event":"queued","data":{},"requestId":"019aa111-0000-7000-8000-000000000040"}
+        }
+      }
+    }
+  ],
+  "expect": {"deliveries":{"tab-1":2,"tab-2":2,"unsubscribed":0,"other-parent":0},"legacyCopies":0}
+},
+{
+  "id": "release-and-resubscribe",
+  "area": "delivery",
+  "given": {"subscribed":["tab-1","tab-2"],"relaySeq":2},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.unsubscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {"from":"native","to":"acp","wire":{"type":"aelix_notice","event":"queued","data":{}}},
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "_aelix/session/children/notice",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"event":"queued","data":{},"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-2",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 3,
+          "method": "_aelix/session/children/notice",
+          "payload": {"event":"queued","data":{},"requestId":"019aa111-0000-7000-8000-000000000040"}
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h2-full#/frames/9/wire"}},
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":3}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":50,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n50","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n50","command":"aelix_control","success":true,"data":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 50,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "children": [],
+          "nextPage": null,
+          "childApprovals": true,
+          "notice": {"requestId":"019aa111-0000-7000-8000-000000000040"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "children": [],
+              "nextPage": null,
+              "childApprovals": true,
+              "notice": {"requestId":"019aa111-0000-7000-8000-000000000040"}
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {"replayedNoticeFrames":0,"currentWake":"019aa111-0000-7000-8000-000000000040"}
+},
+{
+  "id": "overload-slow-socket",
+  "area": "delivery",
+  "given": {"subscribed":["tab-1","tab-2"],"saturated":["tab-1"],"relaySeq":3},
+  "frames": [
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "_aelix/session/children/activity",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","resync":true}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-2",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 4,
+          "method": "_aelix/session/children/activity",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","resync":true}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionError","data":{"conversationId":"c-17","bindingId":"b-21","code":"EXT_RESYNC_REQUIRED"}}
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h2-full#/frames/9/wire"}},
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":4}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":51,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n51","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n51","command":"aelix_control","success":true,"data":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":51,"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":true,"notice":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":true,"notice":null}}}
+      }
+    }
+  ],
+  "expect": {"invalidations":{"tab-1":1,"tab-2":0},"simultaneousResyncs":1}
+},
+{
+  "id": "revoked-queued-frame",
+  "area": "delivery",
+  "given": {"revocation":"task-replaced-after-enqueue-before-send","oldBinding":"b-21","newBinding":"b-22","oldSocket":"tab-1"},
+  "frames": [
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "_aelix/session/children/notice",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"event":"queued","data":{},"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    }
+  ],
+  "expect": {"deliveries":{"tab-1":0,"new-tab":0},"reboundFrames":0}
+},
+{
+  "id": "legacy-notice",
+  "area": "delivery",
+  "given": {"legacyClient":true,"clientCapabilities":{"_meta":{"aelix/notices":true}}},
+  "frames": [
+    {"from":"native","to":"acp","wire":{"type":"aelix_notice","event":"queued","data":{}}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","method":"_aelix/notice","params":{"sessionId":"s-42","event":"queued","data":{}}}}
+  ],
+  "expect": {"d17Frames":0}
+},
+{
+  "id": "busy-then-idle-shared-wake",
+  "area": "notices",
+  "given": {"turn":"active-then-idle","tabs":["tab-1","tab-2"],"observedWake":"019aa111-0000-7000-8000-000000000040"},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/children/notices","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 52,
+        "method": "_aelix/session/children/notices",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":52,"result":{"accepted":false,"reason":"busy"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"busy"}}}}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/children/notices","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 53,
+        "method": "_aelix/session/children/notices",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n53","method":"children/notices","params":{}}},
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId":"s-42","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Fixture notice turn"}}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "user_id": "owner-1",
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "notice-msg",
+          "turn_id": "",
+          "type": "content",
+          "data": {"content":"Fixture notice turn"},
+          "hidden": false
+        }
+      }
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n53",
+        "command": "aelix_control",
+        "success": true,
+        "data": {"started":true,"placed":1,"placedInTurn":2,"reason":null,"remaining":1}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":53,"result":{"started":true,"placed":1,"placedInTurn":2,"reason":null,"remaining":1,"stopReason":"end_turn"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"started":true,"placed":1,"placedInTurn":2,"reason":null,"remaining":1,"stopReason":"end_turn"}}}
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/children/notices","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 54,
+        "method": "_aelix/session/children/notices",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":54,"result":{"started":true,"placed":1,"placedInTurn":2,"reason":null,"remaining":1,"stopReason":"end_turn"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"started":true,"placed":1,"placedInTurn":2,"reason":null,"remaining":1,"stopReason":"end_turn"}}}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "_aelix/session/children/notice",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"event":"queued","data":{},"requestId":"019aa111-0000-7000-8000-000000000041"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 7,
+          "method": "_aelix/session/children/notice",
+          "payload": {"event":"queued","data":{},"requestId":"019aa111-0000-7000-8000-000000000041"}
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":55,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n55","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n55","command":"aelix_control","success":true,"data":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 55,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "children": [],
+          "nextPage": null,
+          "childApprovals": true,
+          "notice": {"requestId":"019aa111-0000-7000-8000-000000000041"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "children": [],
+              "nextPage": null,
+              "childApprovals": true,
+              "notice": {"requestId":"019aa111-0000-7000-8000-000000000041"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/children/notices","payload":{"requestId":"019aa111-0000-7000-8000-000000000041"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 56,
+        "method": "_aelix/session/children/notices",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000041"}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n56","method":"children/notices","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n56",
+        "command": "aelix_control",
+        "success": true,
+        "data": {"started":false,"placed":0,"placedInTurn":0,"reason":"nothing","remaining":0}
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":56,"result":{"started":false,"placed":0,"placedInTurn":0,"reason":"nothing","remaining":0,"stopReason":"end_turn"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"started":false,"placed":0,"placedInTurn":0,"reason":"nothing","remaining":0,"stopReason":"end_turn"}}}
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":57,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n57","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n57","command":"aelix_control","success":true,"data":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":57,"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":true,"notice":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":true,"notice":null}}}
+      }
+    }
+  ],
+  "expect": {"nativeNoticeCalls":2,"receiptOnBusy":false,"syntheticUserMessages":0,"storedAssistantMessages":1}
+},
+{
+  "id": "cancel-after-dispatch",
+  "area": "notices",
+  "given": {"observedWake":"019aa111-0000-7000-8000-000000000040"},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/children/notices","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 58,
+        "method": "_aelix/session/children/notices",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n58","method":"children/notices","params":{}}},
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s-42"}}},
+    {"from":"native","to":"acp","wire":{"type":"response","command":"aelix_control","id":"n58","success":false,"error":"Command cancelled"}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":58,"result":{"stopReason":"cancelled"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"stopReason":"cancelled"}}}}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":59,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n59","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n59","command":"aelix_control","success":true,"data":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":59,"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":true,"notice":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":true,"notice":null}}}
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/requests/lookup","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 60,
+        "method": "_aelix/session/requests/lookup",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":60,"result":{"status":"completed","result":{"stopReason":"cancelled"}}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":200,"body":{"success":true,"data":{"result":{"status":"completed","result":{"stopReason":"cancelled"}}}}}
+    }
+  ],
+  "expect": {"retiredWake":"019aa111-0000-7000-8000-000000000040","nativeNoticeCalls":1}
+},
+{
+  "id": "unknown-after-dispatch",
+  "area": "notices",
+  "given": {"observedWake":"019aa111-0000-7000-8000-000000000040","fault":"lost notice reply after stdin write; same worker later idle"},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/children/notices","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 61,
+        "method": "_aelix/session/children/notices",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n61","method":"children/notices","params":{}}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":61,"error":{"code":-33100,"message":"Delivery unknown"}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":502,"body":{"success":false,"error":"ACP extension outcome is unknown","code":"EXT_OUTCOME_UNKNOWN","details":{"retryable":false}}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":62,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n62","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n62","command":"aelix_control","success":true,"data":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":62,"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":true,"notice":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[],"nextPage":null,"childApprovals":true,"notice":null}}}
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/requests/lookup","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 63,
+        "method": "_aelix/session/requests/lookup",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":63,"result":{"status":"unknown"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"status":"unknown"}}}}}
+  ],
+  "expect": {"retiredWake":"019aa111-0000-7000-8000-000000000040","nativeNoticeCalls":1}
+},
+{
+  "id": "allow-once",
+  "area": "approvals",
+  "given": {"posture":"default","turn":"active","otherChild":"sub-a"},
+  "frames": [
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "extension_ui_request",
+        "id": "q-1",
+        "method": "childApproval",
+        "title": "worker agent sub-b asks: Run shell command?",
+        "child": {
+          "id": "sub-b",
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "profile": "worker",
+          "jobId": null,
+          "background": false,
+          "sessionId": "child-sub-b",
+          "parentToolCallId": "call-1",
+          "cwd": "/fixture"
+        },
+        "tool": {"callId":"t9","name":"bash","kind":"bash","args":{"command":"true"}},
+        "choices": [
+          {"id":"yes","label":"Yes","kind":"allow_once"},
+          {"id":"yes_session","label":"Yes, for this agent","kind":"allow_always"},
+          {"id":"no","label":"No","kind":"reject_once"}
+        ]
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": "acp-q1",
+        "method": "session/request_permission",
+        "params": {
+          "sessionId": "s-42",
+          "toolCall": {
+            "toolCallId": "sub-b:t9",
+            "title": "bash",
+            "kind": "execute",
+            "status": "pending",
+            "rawInput": {"command":"true"},
+            "_meta": {
+              "parentToolCallId": "call-1",
+              "aelix/child": {"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":null,"background":false}
+            }
+          },
+          "options": [
+            {"optionId":"allow-once","name":"Allow once","kind":"allow_once"},
+            {"optionId":"allow-always","name":"Allow for this agent","kind":"allow_always"},
+            {"optionId":"reject-once","name":"Reject","kind":"reject_once"}
+          ]
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "user_id": "owner-1",
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "p-1",
+          "type": "acp_permission",
+          "turn_id": "turn-1",
+          "hidden": false,
+          "data": {
+            "session_id": "s-42",
+            "tool_call": {
+              "tool_call_id": "sub-b:t9",
+              "title": "bash",
+              "kind": "execute",
+              "status": "pending",
+              "raw_input": {"command":"true"},
+              "_meta": {
+                "parentToolCallId": "call-1",
+                "aelix/child": {"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":null,"background":false}
+              }
+            },
+            "options": [
+              {"option_id":"allow-once","name":"Allow once","kind":"allow_once"},
+              {"option_id":"allow-always","name":"Allow for this agent","kind":"allow_always"},
+              {"option_id":"reject-once","name":"Reject","kind":"reject_once"}
+            ]
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": [
+            {
+              "id": "p-1",
+              "call_id": "sub-b:t9",
+              "title": "bash",
+              "action": null,
+              "description": "",
+              "command_type": "execute",
+              "options": [
+                {"label":"Allow once","value":"allow-once","params":null},
+                {"label":"Allow for this agent","value":"allow-always","params":null},
+                {"label":"Reject","value":"reject-once","params":null}
+              ],
+              "bindingId": "b-21",
+              "tool_call": {
+                "tool_call_id": "sub-b:t9",
+                "title": "bash",
+                "kind": "execute",
+                "status": "pending",
+                "raw_input": {"command":"true"},
+                "_meta": {
+                  "parentToolCallId": "call-1",
+                  "aelix/child": {"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":null,"background":false}
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-b%3At9/confirm","body":{"msg_id":"p-1","data":"allow-once"}}
+    },
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":"acp-q1","result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}},
+    {"from":"acp","to":"native","wire":{"type":"extension_ui_response","id":"q-1","value":"yes"}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true}}},
+    {"from":"host","to":"studio","socket":"tab-1","wire":{"name":"confirmation.remove","data":{"conversation_id":"c-17","bindingId":"b-21","id":"p-1"}}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-b%3At9/confirm","body":{"msg_id":"p-1","data":"allow-once"}}
+    },
+    {"from":"host","to":"studio","wire":{"status":400,"body":{"success":false,"error":"Pending permission expired","code":"BAD_REQUEST"}}}
+  ],
+  "expect": {"nativeSelections":1,"grantee":null,"duplicateEffects":0,"parentEffects":0,"siblingEffects":0}
+},
+{
+  "id": "allow-always",
+  "area": "approvals",
+  "given": {"posture":"default","turn":"idle","otherChild":"sub-a"},
+  "frames": [
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "extension_ui_request",
+        "id": "q-2",
+        "method": "childApproval",
+        "title": "worker agent sub-b asks · background job job-1: Run shell command?",
+        "child": {
+          "id": "sub-b",
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "profile": "worker",
+          "jobId": "job-1",
+          "background": true,
+          "sessionId": "child-sub-b",
+          "parentToolCallId": "call-1",
+          "cwd": "/fixture"
+        },
+        "tool": {"callId":"t9","name":"bash","kind":"bash","args":{"command":"true"}},
+        "choices": [
+          {"id":"yes","label":"Yes","kind":"allow_once"},
+          {"id":"yes_session","label":"Yes, for this agent","kind":"allow_always"},
+          {"id":"no","label":"No","kind":"reject_once"}
+        ]
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": "acp-q2",
+        "method": "session/request_permission",
+        "params": {
+          "sessionId": "s-42",
+          "toolCall": {
+            "toolCallId": "sub-b:t9",
+            "title": "bash",
+            "kind": "execute",
+            "status": "pending",
+            "rawInput": {"command":"true"},
+            "_meta": {
+              "parentToolCallId": "call-1",
+              "aelix/child": {"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":"job-1","background":true}
+            }
+          },
+          "options": {"$fixture":"allow-once#/frames/1/wire/params/options"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "user_id": "owner-1",
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "p-2",
+          "type": "acp_permission",
+          "turn_id": "",
+          "hidden": false,
+          "data": {
+            "session_id": "s-42",
+            "tool_call": {
+              "tool_call_id": "sub-b:t9",
+              "title": "bash",
+              "kind": "execute",
+              "status": "pending",
+              "raw_input": {"command":"true"},
+              "_meta": {
+                "parentToolCallId": "call-1",
+                "aelix/child": {"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":"job-1","background":true}
+              }
+            },
+            "options": {"$fixture":"allow-once#/frames/2/wire/data/data/options"}
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": [
+            {
+              "id": "p-2",
+              "call_id": "sub-b:t9",
+              "title": "bash",
+              "action": null,
+              "description": "",
+              "command_type": "execute",
+              "options": [
+                {"label":"Allow once","value":"allow-once","params":null},
+                {"label":"Allow for this agent","value":"allow-always","params":null},
+                {"label":"Reject","value":"reject-once","params":null}
+              ],
+              "bindingId": "b-21",
+              "tool_call": {
+                "tool_call_id": "sub-b:t9",
+                "title": "bash",
+                "kind": "execute",
+                "status": "pending",
+                "raw_input": {"command":"true"},
+                "_meta": {
+                  "parentToolCallId": "call-1",
+                  "aelix/child": {"id":"sub-b","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":"job-1","background":true}
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-b%3At9/confirm","body":{"msg_id":"p-2","data":"allow-always"}}
+    },
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":"acp-q2","result":{"outcome":{"outcome":"selected","optionId":"allow-always"}}}},
+    {"from":"acp","to":"native","wire":{"type":"extension_ui_response","id":"q-2","value":"yes_session"}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true}}},
+    {"from":"host","to":"studio","socket":"tab-1","wire":{"name":"confirmation.remove","data":{"conversation_id":"c-17","bindingId":"b-21","id":"p-2"}}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-b%3At9/confirm","body":{"msg_id":"p-2","data":"allow-always"}}
+    },
+    {"from":"host","to":"studio","wire":{"status":400,"body":{"success":false,"error":"Pending permission expired","code":"BAD_REQUEST"}}}
+  ],
+  "expect": {"nativeSelections":1,"grantee":"child-sub-b","duplicateEffects":0,"parentEffects":0,"siblingEffects":0}
+},
+{
+  "id": "reject-once",
+  "area": "approvals",
+  "given": {"posture":"default","turn":"idle","otherChild":"sub-a"},
+  "frames": [
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "extension_ui_request",
+        "id": "q-3",
+        "method": "childApproval",
+        "title": "worker agent sub-b asks · background job job-1: Run shell command?",
+        "child": {
+          "id": "sub-b",
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "profile": "worker",
+          "jobId": "job-1",
+          "background": true,
+          "sessionId": "child-sub-b",
+          "parentToolCallId": "call-1",
+          "cwd": "/fixture"
+        },
+        "tool": {"callId":"t9","name":"bash","kind":"bash","args":{"command":"true"}},
+        "choices": [
+          {"id":"yes","label":"Yes","kind":"allow_once"},
+          {"id":"yes_session","label":"Yes, for this agent","kind":"allow_always"},
+          {"id":"no","label":"No","kind":"reject_once"}
+        ]
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":"acp-q3","method":"session/request_permission","params":{"$fixture":"allow-always#/frames/1/wire/params"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "user_id": "owner-1",
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "p-3",
+          "type": "acp_permission",
+          "turn_id": "",
+          "hidden": false,
+          "data": {"$fixture":"allow-always#/frames/2/wire/data/data"}
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": [
+            {
+              "id": "p-3",
+              "call_id": "sub-b:t9",
+              "title": "bash",
+              "action": null,
+              "description": "",
+              "command_type": "execute",
+              "options": [
+                {"label":"Allow once","value":"allow-once","params":null},
+                {"label":"Allow for this agent","value":"allow-always","params":null},
+                {"label":"Reject","value":"reject-once","params":null}
+              ],
+              "bindingId": "b-21",
+              "tool_call": {"$fixture":"allow-always#/frames/2/wire/data/data/tool_call"}
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-b%3At9/confirm","body":{"msg_id":"p-3","data":"reject-once"}}
+    },
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":"acp-q3","result":{"outcome":{"outcome":"selected","optionId":"reject-once"}}}},
+    {"from":"acp","to":"native","wire":{"type":"extension_ui_response","id":"q-3","value":"no"}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true}}},
+    {"from":"host","to":"studio","socket":"tab-1","wire":{"name":"confirmation.remove","data":{"conversation_id":"c-17","bindingId":"b-21","id":"p-3"}}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-b%3At9/confirm","body":{"msg_id":"p-3","data":"reject-once"}}
+    },
+    {"from":"host","to":"studio","wire":{"status":400,"body":{"success":false,"error":"Pending permission expired","code":"BAD_REQUEST"}}}
+  ],
+  "expect": {"nativeSelections":1,"grantee":null,"duplicateEffects":0,"parentEffects":0,"siblingEffects":0}
+},
+{
+  "id": "withdraw-only-original",
+  "area": "approvals",
+  "given": {"parentTurn":"active","backgroundChild":true,"subscribed":["tab-1"]},
+  "frames": [
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": "parent-q",
+        "method": "session/request_permission",
+        "params": {
+          "sessionId": "s-42",
+          "toolCall": {"toolCallId":"parent-t4","title":"write","kind":"edit","status":"pending","rawInput":{}},
+          "options": [{"optionId":"allow-once","name":"Allow once","kind":"allow_once"},{"optionId":"reject-once","name":"Reject","kind":"reject_once"}]
+        }
+      }
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "extension_ui_request",
+        "id": "q-4",
+        "method": "childApproval",
+        "title": "worker agent sub-b asks · background job job-1: Run shell command?",
+        "child": {
+          "id": "sub-b",
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "profile": "worker",
+          "jobId": "job-1",
+          "background": true,
+          "sessionId": "child-sub-b",
+          "parentToolCallId": "call-1",
+          "cwd": "/fixture"
+        },
+        "tool": {"callId":"t9","name":"bash","kind":"bash","args":{"command":"true"}},
+        "choices": [
+          {"id":"yes","label":"Yes","kind":"allow_once"},
+          {"id":"yes_session","label":"Yes, for this agent","kind":"allow_always"},
+          {"id":"no","label":"No","kind":"reject_once"}
+        ]
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":"acp-q4","method":"session/request_permission","params":{"$fixture":"allow-always#/frames/1/wire/params"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "user_id": "owner-1",
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "p-4",
+          "type": "acp_permission",
+          "turn_id": "",
+          "hidden": false,
+          "data": {"$fixture":"allow-always#/frames/2/wire/data/data"}
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": [
+            {
+              "id": "p-parent",
+              "call_id": "parent-t4",
+              "title": "write",
+              "action": null,
+              "description": "",
+              "command_type": "edit",
+              "bindingId": "b-21",
+              "tool_call": {"tool_call_id":"parent-t4","title":"write","kind":"edit","status":"pending","raw_input":{}},
+              "options": [{"label":"Allow once","value":"allow-once","params":null},{"label":"Reject","value":"reject-once","params":null}]
+            },
+            {
+              "id": "p-4",
+              "call_id": "sub-b:t9",
+              "title": "bash",
+              "action": null,
+              "description": "",
+              "command_type": "execute",
+              "options": [
+                {"label":"Allow once","value":"allow-once","params":null},
+                {"label":"Allow for this agent","value":"allow-always","params":null},
+                {"label":"Reject","value":"reject-once","params":null}
+              ],
+              "bindingId": "b-21",
+              "tool_call": {"$fixture":"allow-always#/frames/2/wire/data/data/tool_call"}
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "aelix_child",
+        "event": "approval",
+        "data": {"id":"sub-b","seq":7,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","toolName":"bash","step":"withdrawn"}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"acp-q4"}}},
+    {"from":"host","to":"studio","socket":"tab-1","wire":{"name":"confirmation.remove","data":{"conversation_id":"c-17","bindingId":"b-21","id":"p-4"}}},
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":"acp-q4","result":{"outcome":{"outcome":"cancelled"}}}},
+    {"from":"acp","to":"native","wire":{"type":"extension_ui_response","id":"q-4","cancelled":true}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": [
+            {
+              "id": "p-parent",
+              "call_id": "parent-t4",
+              "title": "write",
+              "action": null,
+              "description": "",
+              "command_type": "edit",
+              "bindingId": "b-21",
+              "tool_call": {"tool_call_id":"parent-t4","title":"write","kind":"edit","status":"pending","raw_input":{}},
+              "options": [{"label":"Allow once","value":"allow-once","params":null},{"label":"Reject","value":"reject-once","params":null}]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-b%3At9/confirm","body":{"msg_id":"p-4","data":"allow-always"}}
+    },
+    {"from":"host","to":"studio","wire":{"status":400,"body":{"success":false,"error":"Pending permission expired","code":"BAD_REQUEST"}}}
+  ],
+  "expect": {"nativeSelections":0,"stillPending":["p-parent"],"lateEffects":0}
+},
+{
+  "id": "recover-pending-after-disconnect",
+  "area": "approvals",
+  "given": {"turn":"idle","oldSocket":"tab-1","newSocket":"tab-2","disconnectAfter":"p-5"},
+  "frames": [
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "extension_ui_request",
+        "id": "q-5",
+        "method": "childApproval",
+        "title": "worker agent sub-b asks · background job job-1: Run shell command?",
+        "child": {
+          "id": "sub-b",
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "profile": "worker",
+          "jobId": "job-1",
+          "background": true,
+          "sessionId": "child-sub-b",
+          "parentToolCallId": "call-1",
+          "cwd": "/fixture"
+        },
+        "tool": {"callId":"t9","name":"bash","kind":"bash","args":{"command":"true"}},
+        "choices": [
+          {"id":"yes","label":"Yes","kind":"allow_once"},
+          {"id":"yes_session","label":"Yes, for this agent","kind":"allow_always"},
+          {"id":"no","label":"No","kind":"reject_once"}
+        ]
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":"acp-q5","method":"session/request_permission","params":{"$fixture":"allow-always#/frames/1/wire/params"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "user_id": "owner-1",
+          "conversation_id": "c-17",
+          "bindingId": "b-21",
+          "msg_id": "p-5",
+          "type": "acp_permission",
+          "turn_id": "",
+          "hidden": false,
+          "data": {"$fixture":"allow-always#/frames/2/wire/data/data"}
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-2",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-2",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":5}}
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": [
+            {
+              "id": "p-5",
+              "call_id": "sub-b:t9",
+              "title": "bash",
+              "action": null,
+              "description": "",
+              "command_type": "execute",
+              "options": [
+                {"label":"Allow once","value":"allow-once","params":null},
+                {"label":"Allow for this agent","value":"allow-always","params":null},
+                {"label":"Reject","value":"reject-once","params":null}
+              ],
+              "bindingId": "b-21",
+              "tool_call": {"$fixture":"allow-always#/frames/2/wire/data/data/tool_call"}
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-b%3At9/confirm","body":{"msg_id":"p-5","data":"allow-once"}}
+    },
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":"acp-q5","result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}},
+    {"from":"acp","to":"native","wire":{"type":"extension_ui_response","id":"q-5","value":"yes"}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true}}}
+  ],
+  "expect": {"nativeSelections":1,"restoredPending":"p-5"}
+},
+{
+  "id": "other-parent",
+  "area": "negative",
+  "given": {"parentMembers":{"c-17":["sub-a"],"c-18":["sub-b"]},"tombstones":[]},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000070"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 70,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000070"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":70,"error":{"code":-33102,"message":"Scope denied"}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":422,"body":{"success":false,"error":"ACP agent rejected the extension request","code":"EXT_AGENT_ERROR","details":{"rpcCode":-33102}}}
+    }
+  ],
+  "expect": {"nativeCalls":0,"visibleRpcCode":-33102}
+},
+{
+  "id": "unknown-child",
+  "area": "negative",
+  "given": {"parentMembers":{"c-17":["sub-a"],"c-18":[]},"tombstones":[]},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"unregistered","requestId":"019aa111-0000-7000-8000-000000000071"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 71,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"unregistered","requestId":"019aa111-0000-7000-8000-000000000071"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":71,"error":{"code":-33102,"message":"Scope denied"}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":422,"body":{"success":false,"error":"ACP agent rejected the extension request","code":"EXT_AGENT_ERROR","details":{"rpcCode":-33102}}}
+    }
+  ],
+  "expect": {"nativeCalls":0,"visibleRpcCode":-33102}
+},
+{
+  "id": "evicted-tombstone",
+  "area": "negative",
+  "given": {"parentMembers":{"c-17":["sub-a"],"c-18":[]},"tombstones":["sub-b"]},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/events",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":9}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 89,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":9}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":89,"error":{"code":-33102,"message":"Scope denied"}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":422,"body":{"success":false,"error":"ACP agent rejected the extension request","code":"EXT_AGENT_ERROR","details":{"rpcCode":-33102}}}
+    }
+  ],
+  "expect": {"nativeCalls":0,"visibleRpcCode":-33102}
+},
+{
+  "id": "stale-epoch",
+  "area": "negative",
+  "given": {"currentEpoch":"bb91de8c2a574845aefc7348cd6cf1ea","liveChild":"sub-a"},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"21b911dd903b4a0581ac4abe714ecb2f","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000072"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 72,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"21b911dd903b4a0581ac4abe714ecb2f","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000072"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":72,"result":{"accepted":false,"reason":"stale-epoch"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"stale-epoch"}}}}}
+  ],
+  "expect": {"nativeCalls":0}
+},
+{
+  "id": "stale-binding",
+  "area": "negative",
+  "given": {"currentBinding":"b-new"},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000073"}
+        }
+      }
+    },
+    {"from":"host","to":"studio","wire":{"status":409,"body":{"success":false,"error":"ACP extension binding changed","code":"EXT_STALE_BINDING"}}}
+  ],
+  "expect": {"acpCalls":0,"nativeCalls":0}
+},
+{
+  "id": "foreign-binding-at-acp",
+  "area": "negative",
+  "given": {"liveBinding":"b-21"},
+  "frames": [
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 74,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-other",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000074"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":74,"error":{"code":-33102,"message":"Scope denied"}}}
+  ],
+  "expect": {"nativeCalls":0}
+},
+{
+  "id": "method-outside-runtime",
+  "area": "negative",
+  "given": {"runtimeMethods":["children/list","children/events"],"openedRequests":["_aelix/session/children/list","_aelix/session/children/events"]},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000075"}
+        }
+      }
+    },
+    {"from":"host","to":"studio","wire":{"status":403,"body":{"success":false,"error":"ACP extension method denied","code":"EXT_METHOD_DENIED"}}}
+  ],
+  "expect": {"acpCalls":0,"nativeCalls":0}
+},
+{
+  "id": "method-withdrawn-at-dispatch",
+  "area": "negative",
+  "given": {"openedRequests":["_aelix/session/children/stop"],"runtimeMethods":["children/list","children/events"]},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000076"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 76,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000076"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":76,"error":{"code":-33102,"message":"Scope denied"}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":422,"body":{"success":false,"error":"ACP agent rejected the extension request","code":"EXT_AGENT_ERROR","details":{"rpcCode":-33102}}}
+    }
+  ],
+  "expect": {"nativeCalls":0}
+},
+{
+  "id": "ended",
+  "area": "negative",
+  "given": {"rejection":"ended"},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000077"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 77,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000077"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":77,"result":{"accepted":false,"reason":"ended"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"ended"}}}}}
+  ],
+  "expect": {"nativeCalls":0}
+},
+{
+  "id": "session-changing",
+  "area": "negative",
+  "given": {"rejection":"session-changing"},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000078"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 78,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000078"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":78,"result":{"accepted":false,"reason":"session-changing"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"session-changing"}}}}}
+  ],
+  "expect": {"nativeCalls":0}
+},
+{
+  "id": "dedup-capacity",
+  "area": "negative",
+  "given": {"rejection":"dedup-capacity"},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000079"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 79,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000079"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":79,"result":{"accepted":false,"reason":"dedup-capacity"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"dedup-capacity"}}}}}
+  ],
+  "expect": {"nativeCalls":0}
+},
+{
+  "id": "request-id-conflict",
+  "area": "negative",
+  "given": {
+    "reserved": {
+      "method": "_aelix/session/children/stop",
+      "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000080"}
+    }
+  },
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000080"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 80,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","requestId":"019aa111-0000-7000-8000-000000000080"}
+        }
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":80,"error":{"code":-32602,"message":"Invalid params"}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":422,"body":{"success":false,"error":"ACP agent rejected the extension request","code":"EXT_AGENT_ERROR","details":{"rpcCode":-32602}}}
+    }
+  ],
+  "expect": {"nativeCalls":0}
+},
+{
+  "id": "unknown-steer-lookup-only",
+  "area": "negative",
+  "given": {"dispatchFenceProven":true},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/steer",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","text":"Fixture steer","requestId":"019aa111-0000-7000-8000-000000000081"}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 81,
+        "method": "_aelix/session/children/steer",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","text":"Fixture steer","requestId":"019aa111-0000-7000-8000-000000000081"}
+        }
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n81","method":"children/steer","params":{"id":"sub-a","text":"Fixture steer"}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n81",
+        "command": "aelix_control",
+        "success": true,
+        "data": {"outcome":"unknown","phase":null,"verb":"steer","ended":false,"reason":null}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":81,"error":{"code":-33100,"message":"Delivery unknown"}}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":502,"body":{"success":false,"error":"ACP extension outcome is unknown","code":"EXT_OUTCOME_UNKNOWN","details":{"retryable":false}}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {"bindingId":"b-21","method":"_aelix/session/requests/lookup","payload":{"requestId":"019aa111-0000-7000-8000-000000000081"}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 82,
+        "method": "_aelix/session/requests/lookup",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000081"}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":82,"result":{"status":"unknown"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"status":"unknown"}}}}}
+  ],
+  "expect": {"nativeCalls":1,"retriedWrites":0}
+},
+{
+  "id": "negative-cursor",
+  "area": "negative",
+  "given": {"childSeq":11},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/events",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":-1}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 83,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":-1}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":83,"result":{"accepted":false,"reason":"invalid-cursor"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"invalid-cursor"}}}}}
+  ],
+  "expect": {"writes":0,"recovery":"snapshot"}
+},
+{
+  "id": "future-cursor",
+  "area": "negative",
+  "given": {"childSeq":11},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/events",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":12}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 84,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":12}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":84,"result":{"accepted":false,"reason":"invalid-cursor"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"invalid-cursor"}}}}}
+  ],
+  "expect": {"writes":0,"recovery":"snapshot"}
+},
+{
+  "id": "expired-page",
+  "area": "negative",
+  "given": {"snapshotExpired":true},
+  "frames": [
+    {"from":"studio","to":"host","wire":{"$fixture":"immutable-list-pages#/frames/6/wire"}},
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 85,
+        "method": "_aelix/session/children/list",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","page":"page-a1"}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":85,"result":{"accepted":false,"reason":"stale-page"}}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"stale-page"}}}}}
+  ],
+  "expect": {"restartAtFirstPage":true}
+},
+{
+  "id": "same-id-two-parents",
+  "area": "control",
+  "given": {
+    "liveParents": [
+      {"conversationId":"c-17","bindingId":"b-21","sessionId":"s-42","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","worker":"worker-1","children":["sub-a"]},
+      {"conversationId":"c-18","bindingId":"b-22","sessionId":"s-43","epoch":"21b911dd903b4a0581ac4abe714ecb2f","worker":"worker-2","children":["sub-a"]}
+    ],
+    "dispatchFenceProven": true
+  },
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/steer",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","text":"Fixture steer","requestId":"019aa111-0000-7000-8000-000000000086"}
+        }
+      },
+      "exchange": "parent-a"
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 86,
+        "method": "_aelix/session/children/steer",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-a","text":"Fixture steer","requestId":"019aa111-0000-7000-8000-000000000086"}
+        }
+      },
+      "exchange": "parent-a"
+    },
+    {
+      "from": "acp",
+      "to": "native",
+      "wire": {"type":"aelix_control","id":"n86","method":"children/steer","params":{"id":"sub-a","text":"Fixture steer"}},
+      "exchange": "parent-a",
+      "worker": "worker-1"
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-18/acp-extensions",
+        "body": {
+          "bindingId": "b-22",
+          "method": "_aelix/session/children/stop",
+          "payload": {"epoch":"21b911dd903b4a0581ac4abe714ecb2f","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000087"}
+        }
+      },
+      "exchange": "parent-b"
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 87,
+        "method": "_aelix/session/children/stop",
+        "params": {
+          "sessionId": "s-43",
+          "bindingId": "b-22",
+          "payload": {"epoch":"21b911dd903b4a0581ac4abe714ecb2f","childId":"sub-a","requestId":"019aa111-0000-7000-8000-000000000087"}
+        }
+      },
+      "exchange": "parent-b"
+    },
+    {
+      "from": "acp",
+      "to": "native",
+      "wire": {"type":"aelix_control","id":"n87","method":"children/stop","params":{"id":"sub-a"}},
+      "exchange": "parent-b",
+      "worker": "worker-2"
+    },
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n87","command":"aelix_control","success":true,"data":{"state":"stopped"}},
+      "exchange": "parent-b",
+      "worker": "worker-2"
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":87,"result":{"state":"stopped"}},"exchange":"parent-b"},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"state":"stopped"}}}},"exchange":"parent-b"},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n86",
+        "command": "aelix_control",
+        "success": true,
+        "data": {"outcome":"queued","phase":"streaming","verb":"steer","ended":false,"reason":null}
+      },
+      "exchange": "parent-a",
+      "worker": "worker-1"
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":86,"result":{"outcome":"queued","phase":"streaming","verb":"steer","ended":false,"reason":null}},
+      "exchange": "parent-a"
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":200,"body":{"success":true,"data":{"result":{"outcome":"queued","phase":"streaming","verb":"steer","ended":false,"reason":null}}}},
+      "exchange": "parent-a"
+    }
+  ],
+  "expect": {"nativeTargets":{"worker-1":["sub-a"],"worker-2":["sub-a"]},"crossParentWrites":0}
+},
+{
+  "id": "ring-gap",
+  "area": "reconnect",
+  "given": {"durableCursor":1,"testPageEvents":1},
+  "frames": [
+    {"from":"studio","to":"host","wire":{"$fixture":"events-two-children#/frames/6/wire"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [{"event":"text","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture retained activity"}}],
+              "lowSeq": 4,
+              "nextSeq": 260,
+              "gap": true,
+              "hasMore": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "children": [{"id":"sub-b","parentToolCallId":"call-1","profile":"worker","state":"running","end":null,"seq":259,"lowSeq":4}],
+              "nextPage": null,
+              "childApprovals": true,
+              "notice": null
+            }
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"$fixture":"events-two-children#/frames/12/wire"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [{"event":"text","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","text":"Fixture retained activity"}}],
+              "lowSeq": 4,
+              "nextSeq": 260,
+              "gap": false,
+              "hasMore": true
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {"missingFrom":2,"missingThrough":3,"nextAfterSeq":4}
+},
+{
+  "id": "same-epoch-replay",
+  "area": "reconnect",
+  "given": {
+    "lostSocket": "tab-old",
+    "sameWorker": true,
+    "bindingId": "b-21",
+    "renderedKeys": [["bb91de8c2a574845aefc7348cd6cf1ea","sub-b",1],["bb91de8c2a574845aefc7348cd6cf1ea","sub-b",2]],
+    "savedCursor": 2
+  },
+  "frames": [
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h2-full#/frames/9/wire"}},
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":12}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":93,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "_aelix/session/children/activity",
+        "params": {
+          "sessionId": "s-42",
+          "bindingId": "b-21",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[{"id":"sub-b","state":"running","end":null,"seq":4}]}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 13,
+          "method": "_aelix/session/children/activity",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[{"id":"sub-b","state":"running","end":null,"seq":4}]}
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 93,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "children": [{"id":"sub-b","parentToolCallId":null,"profile":"worker","state":"running","end":null,"seq":3,"lowSeq":1}],
+          "nextPage": null,
+          "childApprovals": true,
+          "notice": null
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "children": [{"id":"sub-b","parentToolCallId":null,"profile":"worker","state":"running","end":null,"seq":3,"lowSeq":1}],
+              "nextPage": null,
+              "childApprovals": true,
+              "notice": null
+            }
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":[]}}},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/events",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":2}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 94,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":2}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n94","method":"children/events","params":{"id":"sub-b","afterSeq":2}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n94",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}},
+            {"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}},
+            {
+              "event": "state",
+              "data": {
+                "id": "sub-b",
+                "seq": 5,
+                "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+                "state": "done",
+                "profile": "worker",
+                "sessionId": "child-sub-b",
+                "jobId": null,
+                "parentToolCallId": null,
+                "background": false,
+                "wrappingUp": false,
+                "end": "completed",
+                "outcome": "ok",
+                "reason": null,
+                "note": null
+              }
+            }
+          ],
+          "nextSeq": 6,
+          "lowSeq": 1,
+          "gap": false
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 94,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}},
+            {"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}},
+            {
+              "event": "state",
+              "data": {
+                "id": "sub-b",
+                "seq": 5,
+                "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+                "state": "done",
+                "profile": "worker",
+                "sessionId": "child-sub-b",
+                "jobId": null,
+                "parentToolCallId": null,
+                "background": false,
+                "wrappingUp": false,
+                "end": "completed",
+                "outcome": "ok",
+                "reason": null,
+                "note": null
+              }
+            }
+          ],
+          "nextSeq": 6,
+          "lowSeq": 1,
+          "gap": false,
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [
+                {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}},
+                {"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}},
+                {
+                  "event": "state",
+                  "data": {
+                    "id": "sub-b",
+                    "seq": 5,
+                    "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+                    "state": "done",
+                    "profile": "worker",
+                    "sessionId": "child-sub-b",
+                    "jobId": null,
+                    "parentToolCallId": null,
+                    "background": false,
+                    "wrappingUp": false,
+                    "end": "completed",
+                    "outcome": "ok",
+                    "reason": null,
+                    "note": null
+                  }
+                }
+              ],
+              "nextSeq": 6,
+              "lowSeq": 1,
+              "gap": false,
+              "hasMore": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/events",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":2}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 95,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":2}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n95","method":"children/events","params":{"id":"sub-b","afterSeq":2}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n95",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}},
+            {"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}},
+            {
+              "event": "state",
+              "data": {
+                "id": "sub-b",
+                "seq": 5,
+                "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+                "state": "done",
+                "profile": "worker",
+                "sessionId": "child-sub-b",
+                "jobId": null,
+                "parentToolCallId": null,
+                "background": false,
+                "wrappingUp": false,
+                "end": "completed",
+                "outcome": "ok",
+                "reason": null,
+                "note": null
+              }
+            }
+          ],
+          "nextSeq": 6,
+          "lowSeq": 1,
+          "gap": false
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 95,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}},
+            {"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}},
+            {
+              "event": "state",
+              "data": {
+                "id": "sub-b",
+                "seq": 5,
+                "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+                "state": "done",
+                "profile": "worker",
+                "sessionId": "child-sub-b",
+                "jobId": null,
+                "parentToolCallId": null,
+                "background": false,
+                "wrappingUp": false,
+                "end": "completed",
+                "outcome": "ok",
+                "reason": null,
+                "note": null
+              }
+            }
+          ],
+          "nextSeq": 6,
+          "lowSeq": 1,
+          "gap": false,
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [
+                {"event":"tool_start","data":{"id":"sub-b","seq":3,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","name":"write","args":""}},
+                {"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}},
+                {
+                  "event": "state",
+                  "data": {
+                    "id": "sub-b",
+                    "seq": 5,
+                    "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+                    "state": "done",
+                    "profile": "worker",
+                    "sessionId": "child-sub-b",
+                    "jobId": null,
+                    "parentToolCallId": null,
+                    "background": false,
+                    "wrappingUp": false,
+                    "end": "completed",
+                    "outcome": "ok",
+                    "reason": null,
+                    "note": null
+                  }
+                }
+              ],
+              "nextSeq": 6,
+              "lowSeq": 1,
+              "gap": false,
+              "hasMore": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "appendKeys": [["bb91de8c2a574845aefc7348cd6cf1ea","sub-b",3],["bb91de8c2a574845aefc7348cd6cf1ea","sub-b",4],["bb91de8c2a574845aefc7348cd6cf1ea","sub-b",5]],
+    "renderedToolEnds": 1,
+    "currentCursor": 5
+  }
+},
+{
+  "id": "new-worker-saved-history",
+  "area": "reconnect",
+  "given": {
+    "restart": true,
+    "oldEpoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+    "oldBinding": "b-21",
+    "nested": true,
+    "transcriptV1": false,
+    "savedParent": "call-1",
+    "oldPending": ["p-4"]
+  },
+  "frames": [
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 96,
+        "method": "session/load",
+        "params": {"sessionId":"s-42","cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-22"}}}
+      }
+    },
+    {"from":"acp","to":"host","wire":{"$fixture":"nested-tool-lifetime#/frames/1/wire"}},
+    {"from":"acp","to":"host","wire":{"$fixture":"nested-tool-lifetime#/frames/4/wire"}},
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "s-42",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call-1",
+            "_meta": {
+              "aelix/subagents": {
+                "version": 1,
+                "children": [
+                  {
+                    "id": "sub-a",
+                    "profile": "worker",
+                    "state": "stopped",
+                    "wrappingUp": false,
+                    "lastText": "Fixture progress A",
+                    "currentTool": null,
+                    "end": "stopped",
+                    "event": null,
+                    "model": null,
+                    "provider": null,
+                    "tokens": 0,
+                    "elapsedMs": 0,
+                    "cost": 0.0
+                  }
+                ]
+              },
+              "aelix/child": {"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","seq":3,"event":"state","end":"stopped","closedBy":"adapter"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 96,
+        "result": {
+          "_meta": {
+            "aelix/sessionRelay": {
+              "bindingId": "b-22",
+              "requests": {"$fixture":"h2-full#/frames/1/wire/result/agentCapabilities/_meta/aelix~1sessionRelay/requests"},
+              "notifications": ["_aelix/session/children/activity","_aelix/session/children/notice"]
+            }
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "version": 1,
+            "bindingId": "b-22",
+            "requests": {"$fixture":"h2-full#/frames/1/wire/result/agentCapabilities/_meta/aelix~1sessionRelay/requests"},
+            "notifications": ["_aelix/session/children/activity","_aelix/session/children/notice"]
+          }
+        },
+        "headers": {"Cache-Control":"no-store"}
+      }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-22"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-22","relaySeq":0}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-22","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":97,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-22","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n97","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n97","command":"aelix_control","success":true,"data":{"epoch":"21b911dd903b4a0581ac4abe714ecb2f","children":[]}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":97,"result":{"epoch":"21b911dd903b4a0581ac4abe714ecb2f","children":[],"nextPage":null,"childApprovals":true,"notice":null}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {"success":true,"data":{"result":{"epoch":"21b911dd903b4a0581ac4abe714ecb2f","children":[],"nextPage":null,"childApprovals":true,"notice":null}}}
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":[]}}}
+  ],
+  "expect": {"discarded":["oldPending","oldCursor","oldBuffer","oldPage","oldWake"],"source":"saved-parent-history","closedBy":"adapter","oldEpochEventReads":0}
+},
+{
+  "id": "late-http-page",
+  "area": "reconnect",
+  "given": {"sentUnder":"b-21","replacedBy":"b-22","liveEpoch":"21b911dd903b4a0581ac4abe714ecb2f"},
+  "frames": [
+    {"from":"studio","to":"host","wire":{"$fixture":"events-two-children#/frames/12/wire"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [{"event":"tool_end","data":{"id":"sub-b","seq":4,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","status":"ok"}}],
+              "lowSeq": 1,
+              "nextSeq": 5,
+              "gap": false,
+              "hasMore": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {"appliedEvents":0,"currentEpoch":"21b911dd903b4a0581ac4abe714ecb2f"}
+},
+{
+  "id": "foreign-owner",
+  "area": "negative",
+  "given": {"admission":"foreign-owner"},
+  "frames": [
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":404,"body":{"success":false,"code":"CONVERSATION_NOT_FOUND","error":"Conversation not found"},"headers":{"Cache-Control":"no-store"}}
+    }
+  ],
+  "expect": {"nativeCalls":0,"acpCalls":0}
+},
+{
+  "id": "missing-conversation",
+  "area": "negative",
+  "given": {"admission":"missing-conversation"},
+  "frames": [
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {"status":404,"body":{"success":false,"code":"CONVERSATION_NOT_FOUND","error":"Conversation not found"},"headers":{"Cache-Control":"no-store"}}
+    }
+  ],
+  "expect": {"nativeCalls":0,"acpCalls":0}
+},
+{
+  "id": "opaque-advertised-notification",
+  "area": "delivery",
+  "given": {"effectiveNotifications":["_aelix/session/fixture/changed"],"subscribed":["tab-1"],"unsubscribed":["tab-2"]},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":0}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "method": "_aelix/session/fixture/changed",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"values":[null,"별",{"futureKey":true}]}}
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 1,
+          "method": "_aelix/session/fixture/changed",
+          "payload": {"values":[null,"별",{"futureKey":true}]}
+        }
+      }
+    }
+  ],
+  "expect": {"deliveries":{"tab-1":1,"tab-2":0}}
+},
+{
+  "id": "relay-sequence-gap",
+  "area": "delivery",
+  "given": {"lastRelaySeq":7,"subscribed":["tab-1"]},
+  "frames": [
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {
+        "name": "conversation.acpExtension",
+        "data": {
+          "conversationId": "c-17",
+          "bindingId": "b-21",
+          "relaySeq": 9,
+          "method": "_aelix/session/children/activity",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","children":[{"id":"sub-b","state":"running","end":null,"seq":2}]}
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"}},
+    {"from":"host","to":"studio","wire":{"$fixture":"h2-full#/frames/9/wire"}},
+    {
+      "from": "studio",
+      "to": "host",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":9}}
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/children/list","payload":{}}}
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":101,"method":"_aelix/session/children/list","params":{"sessionId":"s-42","bindingId":"b-21","payload":{}}}
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n101","method":"children/list","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n101",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "children": [
+            {
+              "id": "sub-b",
+              "parentToolCallId": "call-1",
+              "profile": "worker",
+              "state": "running",
+              "end": null,
+              "seq": 2,
+              "lowSeq": 1,
+              "currentTool": null,
+              "elapsedMs": 1,
+              "tokens": 0,
+              "cost": 0,
+              "model": null,
+              "provider": null,
+              "activity": [],
+              "lastText": null,
+              "stuck": null,
+              "wrappingUp": false,
+              "approval": null,
+              "sessionId": "child-sub-b",
+              "jobId": null,
+              "background": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 101,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "children": [{"id":"sub-b","parentToolCallId":"call-1","profile":"worker","state":"running","end":null,"seq":2,"lowSeq":1}],
+          "nextPage": null,
+          "childApprovals": true,
+          "notice": null
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "children": [{"id":"sub-b","parentToolCallId":"call-1","profile":"worker","state":"running","end":null,"seq":2,"lowSeq":1}],
+              "nextPage": null,
+              "childApprovals": true,
+              "notice": null
+            }
+          }
+        }
+      }
+    },
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"}},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":[]}}}
+  ],
+  "expect": {"appliedGapPayloads":0,"simultaneousResyncs":1}
+},
+{
+  "id": "additional-event-kinds",
+  "area": "records",
+  "given": {"savedCursor":4},
+  "frames": [
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {
+        "http": "POST",
+        "path": "/api/conversations/c-17/acp-extensions",
+        "body": {
+          "bindingId": "b-21",
+          "method": "_aelix/session/children/events",
+          "payload": {"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":4}
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 102,
+        "method": "_aelix/session/children/events",
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","childId":"sub-b","afterSeq":4}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n102","method":"children/events","params":{"id":"sub-b","afterSeq":4}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "response",
+        "id": "n102",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"stuck","data":{"id":"sub-b","seq":5,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","stuck":"repeat"}},
+            {"event":"wrap_up","data":{"id":"sub-b","seq":6,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","requested":true}},
+            {"event":"approval","data":{"id":"sub-b","seq":7,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","toolName":"write","step":"asked"}}
+          ],
+          "nextSeq": 8,
+          "lowSeq": 1,
+          "gap": false
+        }
+      }
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 102,
+        "result": {
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "events": [
+            {"event":"stuck","data":{"id":"sub-b","seq":5,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","stuck":"repeat"}},
+            {"event":"wrap_up","data":{"id":"sub-b","seq":6,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","requested":true}},
+            {"event":"approval","data":{"id":"sub-b","seq":7,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","toolName":"write","step":"asked"}}
+          ],
+          "nextSeq": 8,
+          "lowSeq": 1,
+          "gap": false,
+          "hasMore": false
+        }
+      }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+              "events": [
+                {"event":"stuck","data":{"id":"sub-b","seq":5,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","stuck":"repeat"}},
+                {"event":"wrap_up","data":{"id":"sub-b","seq":6,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","requested":true}},
+                {
+                  "event": "approval",
+                  "data": {"id":"sub-b","seq":7,"epoch":"bb91de8c2a574845aefc7348cd6cf1ea","callId":"t9","toolName":"write","step":"asked"}
+                }
+              ],
+              "nextSeq": 8,
+              "lowSeq": 1,
+              "gap": false,
+              "hasMore": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {"currentCursor":7}
+},
+{
+  "id": "fork-narrows-again",
+  "area": "negotiation",
+  "given": {
+    "sourceSession": "s-42",
+    "sourceBinding": "b-21",
+    "sourceRequests": [
+      "_aelix/session/input/state",
+      "_aelix/session/input/steer",
+      "_aelix/session/input/follow-up",
+      "_aelix/session/requests/lookup",
+      "_aelix/session/profiles/list",
+      "_aelix/session/profiles/show",
+      "_aelix/session/profiles/use",
+      "_aelix/session/tools/set-active",
+      "_aelix/session/selections/list",
+      "_aelix/session/selections/set",
+      "_aelix/session/children/list",
+      "_aelix/session/children/events",
+      "_aelix/session/children/steer",
+      "_aelix/session/children/wrap-up",
+      "_aelix/session/children/stop",
+      "_aelix/session/children/notices"
+    ]
+  },
+  "frames": [
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 103,
+        "method": "session/fork",
+        "params": {"sessionId":"s-42","cwd":"/fixture","mcpServers":[],"_meta":{"aelix/sessionRelay":{"bindingId":"b-fork"},"aelix/expectedHead":"entry-7"}}
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n103","method":"capabilities","params":{}}},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n103","command":"aelix_control","success":true,"data":{"$fixture":"old-native-no-children#/frames/4/wire/data"}}
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 103,
+        "result": {
+          "sessionId": "s-fork",
+          "_meta": {
+            "aelix/sessionRelay": {
+              "bindingId": "b-fork",
+              "requests": {"$fixture":"h1-request-only#/frames/1/wire/result/agentCapabilities/_meta/aelix~1sessionRelay/requests"},
+              "notifications": []
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {"s3Requests":[],"s3Notifications":[],"inheritedChildIds":[]}
+},
+{
+  "id": "parent-card-without-s3",
+  "area": "negotiation",
+  "given": {"negotiated":[],"parentToolCall":"call-1"},
+  "frames": [
+    {"from":"native","to":"acp","wire":{"$fixture":"late-original-parent#/frames/0/wire"}},
+    {"from":"acp","to":"host","wire":{"$fixture":"late-original-parent#/frames/1/wire"}},
+    {"from":"host","to":"studio","socket":"tab-1","wire":{"$fixture":"late-original-parent#/frames/2/wire"}}
+  ],
+  "expect": {"extensionNotifications":0,"nestedToolCards":0,"standardParentCards":1}
+},
+{
+  "id": "unverifiable-native-question",
+  "area": "approvals",
+  "given": {"liveEpoch":"21b911dd903b4a0581ac4abe714ecb2f","members":["sub-a"],"turn":"idle"},
+  "frames": [
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "extension_ui_request",
+        "id": "q-6",
+        "method": "childApproval",
+        "title": "worker agent sub-b asks · background job job-1: Run shell command?",
+        "child": {
+          "id": "sub-b",
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "profile": "worker",
+          "jobId": "job-1",
+          "background": true,
+          "sessionId": "child-sub-b",
+          "parentToolCallId": "call-1",
+          "cwd": "/fixture"
+        },
+        "tool": {"callId":"t9","name":"bash","kind":"bash","args":{"command":"true"}},
+        "choices": [
+          {"id":"yes","label":"Yes","kind":"allow_once"},
+          {"id":"yes_session","label":"Yes, for this agent","kind":"allow_always"},
+          {"id":"no","label":"No","kind":"reject_once"}
+        ]
+      }
+    },
+    {"from":"acp","to":"native","wire":{"type":"extension_ui_response","id":"q-6","cancelled":true}}
+  ],
+  "expect": {"renderedPrompts":0,"nativeSelections":0}
+}
+]
