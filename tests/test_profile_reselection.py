@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+from textwrap import dedent
 import uuid
 import unittest
 
@@ -308,17 +309,17 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
                     "description": "Read //server/share/config/UNC_CANARY.json",
                     "promptPreview": "Old [redacted path] PERSISTED_TAIL/settings.json\nKeep recorded context."}
         self.original = self.preferences({"agentPreview": recorded})
-        candidate_prompt = "\n".join((
-            "Read //server/share with spaces/FORWARD_UNC_CANARY.txt",
-            r"Open \\server\private share\BACKSLASH_UNC_CANARY.txt",
-            r"Open C:\private folder\DRIVE_CANARY.txt",
-            r"Review \\?\UNC\server\private share\VERBATIM_CANARY.txt",
-            "Keep candidate context.",
-            "Open ~/private folder/HOME_CANARY.txt",
-            'Read "D:/quoted folder/QUOTED_CANARY.txt" and keep this sentence.',
-            "Check https://fictional-user:test'URL_PASSWORD_CANARY@example.invalid/settings",
-            "Check https://test'URL_TOKEN_CANARY@example.invalid/settings",
-        ))
+        candidate_prompt = dedent(r"""
+            Read //server/share with spaces/FORWARD_UNC_CANARY.txt
+            Open \\server\private share\BACKSLASH_UNC_CANARY.txt
+            Open C:\private folder\DRIVE_CANARY.txt
+            Review \\?\UNC\server\private share\VERBATIM_CANARY.txt
+            Keep candidate context.
+            Open ~/private folder/HOME_CANARY.txt
+            Read "D:/quoted folder/QUOTED_CANARY.txt" and keep this sentence.
+            Check https://fictional-user:test'URL_PASSWORD_CANARY@example.invalid/settings
+            Check https://test'URL_TOKEN_CANARY@example.invalid/settings
+        """).strip()
         candidate = self.write_profile(self.project, 1, ("\n" + candidate_prompt).encode())
         self.client.permission = "reject-once"
         await self.assert_load_error("load-drift-reject")
@@ -338,11 +339,11 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("and keep this sentence.", fields["promptPreview"]["after"])
 
     async def test_profile_card_redacts_ambiguous_single_quoted_and_backtick_paths(self):
-        candidate_prompt = "\n".join((
-            r"Open 'C:\O'Neil\APOSTROPHE_CANARY.txt' and inspect it.",
-            r"Open `\\?\UNC\server\New` Folder\BACKTICK_CANARY.txt` and inspect it.",
-            "Keep the next line.",
-        ))
+        candidate_prompt = dedent(r"""
+            Open 'C:\O'Neil\APOSTROPHE_CANARY.txt' and inspect it.
+            Open `\\?\UNC\server\New` Folder\BACKTICK_CANARY.txt` and inspect it.
+            Keep the next line.
+        """).strip()
         candidate = self.write_profile(self.project, 1, ("\n" + candidate_prompt).encode())
         self.client.permission = "reject-once"
         await self.assert_load_error("load-drift-reject")
