@@ -1,17 +1,17 @@
 {
   "repository": "https://github.com/handochan/aelix-ai",
-  "tag": "v0.1.0",
-  "commit": "aceeb29c5df1f9ae8978f737c020324af7197ab8",
-  "version": "0.1.0",
+  "tag": "v0.1.1",
+  "commit": "b7859fbc435aab71405cb98ac46942fa57cf469b",
+  "version": "0.1.1",
   "runtimeControlVersion": 1,
   "workspaceInstallRequired": false,
   "minimumPython": "3.11",
   "status": "release",
-  "sha256sums": "4615f26d519ea343f8379aba3388fb7a60395c982b43a0dafd8e42fa9878a07b",
+  "sha256sums": "56e343830e519d9290492017199abe92ffa32236230dc0c5ca209b62b4152570",
   "wheels": {
-    "aelix-0.1.0-py3-none-any.whl": "1676cab184a9836c1c8117e88a58bfae6916e33ca328c9b6b07a2a701ccf8a67",
-    "aelix_agent_core-0.1.0-py3-none-any.whl": "e81092cb5273c1df601d54e1df95c010ff1b1042f7e6b50ef79fa32e03aec8f8",
-    "aelix_ai-0.1.0-py3-none-any.whl": "e9b67e2937696b990b09056f54d7a0f6f2e9bf0f8f259d5c6afe80cf101ee395",
-    "aelix_coding_agent-0.1.0-py3-none-any.whl": "22b3e033194296a61647a58d54bc397ae7869b43021e62dd86541dafc03ff884"
+    "aelix-0.1.1-py3-none-any.whl": "49bcf39de5db4901be6c263c372d40a4451c723e1f79b8288d9911469a11d7c5",
+    "aelix_agent_core-0.1.1-py3-none-any.whl": "af623fc9174f1c698e5a5a44478d9a1460e7fa1a4dd18e2a15bdf430a0d94e86",
+    "aelix_ai-0.1.1-py3-none-any.whl": "04a471462db60a9014a2bb91b34d27fe0d174d02e1ebf27c30f07e6cfb44f1d0",
+    "aelix_coding_agent-0.1.1-py3-none-any.whl": "d094f68ba75fed5be7a0bd19008ae1d3cdc95569fa276f32b4f3c9429103b244"
   }
 }
