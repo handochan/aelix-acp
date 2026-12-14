@@ -58,10 +58,14 @@ class InvalidFrame(ProtocolError):
     """Preserve a usable JSON-RPC ID when rejecting a decoded frame."""
     def __init__(self, message, code, envelope=None):
         super().__init__(message, code)
-        key = envelope.get("id") if isinstance(envelope, dict) and "method" in envelope else None
-        self.request_id = key if (type(key) is int or (
+        key = envelope.get("id") if isinstance(envelope, dict) else None
+        if not (type(key) is int or (
             isinstance(key, str) and key and not any(0xD800 <= ord(c) <= 0xDFFF for c in key)
-        )) else None
+        )):
+            key = None
+        request = isinstance(envelope, dict) and "method" in envelope
+        self.request_id = key if request else None
+        self.response_id = key if not request else None
 
 
 class StdoutWriter:
@@ -165,9 +169,22 @@ def encode_frame(message: dict) -> bytes:
 def decode_frame(raw: bytes) -> dict:
     if len(raw) > MAX_FRAME_BYTES:
         raise InvalidFrame("JSON-RPC frame exceeds the byte limit", -32600)
+    duplicate = False
+
+    def unique_fields(pairs):
+        nonlocal duplicate
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            duplicate = True
+            # An ambiguous ID cannot settle an outstanding request.
+            if sum(key == "id" for key, _ in pairs) > 1:
+                fields.pop("id")
+        return fields
+
     value = None
     try:
-        value = json.loads(raw, parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()))
+        value = json.loads(raw, object_pairs_hook=unique_fields,
+                           parse_constant=lambda _value: (_ for _ in ()).throw(ValueError()))
         pending = [value]
         visited = 0
         while pending:
@@ -186,7 +203,7 @@ def decode_frame(raw: bytes) -> dict:
                 pending.extend(entry)
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise InvalidFrame("Invalid JSON", -32700, value) from None
-    if not isinstance(value, dict) or value.get("jsonrpc") != "2.0":
+    if duplicate or not isinstance(value, dict) or value.get("jsonrpc") != "2.0":
         raise InvalidFrame("Invalid JSON-RPC envelope", -32600, value)
     request_id = value.get("id")
     if request_id is not None and (type(request_id) not in (int, str) or (isinstance(request_id, str) and not request_id)):

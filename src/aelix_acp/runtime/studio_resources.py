@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 
+from . import manual_approval
 from . import profile_reselection as reselection
 from . import studio_selections as selections
 from .profile_refs import (DisplayTooLarge, catalog_description, file_identity, preview, public_preview, source_label,
@@ -46,6 +47,7 @@ class StudioResources:
         self.previews = OrderedDict()
         self.uncertain = False
         self.starting_binding = None
+        self.opening_load = False
         self.retired_binding = None
         self.profile_operation = None
         self.tool_operation = None
@@ -307,9 +309,10 @@ class StudioResources:
         operation.require_current()
         if not project["writable"] or project["exists"] != target.exists:
             return refusal("scope-readonly", scope="project", written=[])
+        operation.target, operation.kind = target, kind
+        operation.changes = [{"key": edit["key"], "on": edit["on"]} for edit in changes]
         if not project["exists"] and (not operation.may_confirm_creation() or not self.supports("ui/enable")):
             return refusal("consent-required", cause="unanswered", scope="project", written=[])
-        operation.target, operation.kind = target, kind
         operation.native_keys = {edit["key"]: rows[edit["key"]]["key"] for edit in changes}
         native_changes = [{"key": operation.native_keys[edit["key"]], "on": edit["on"]} for edit in changes]
         try:
@@ -343,8 +346,8 @@ class StudioResources:
                     return refusal("consent-required", cause="cancelled", scope="project", written=[])
                 return refusal("cancelled")
             if reason == "consent-required":
-                return refusal(reason, cause=operation.consent_cause or "unanswered",
-                               scope="project", written=[])
+                cause = manual_approval.outcome_fields(operation.consent_cause or "unanswered", "cause")
+                return refusal(reason, **cause, scope="project", written=[])
             if reason == "scope-readonly":
                 return refusal(reason, scope="project", written=[])
             return refusal(reason)
@@ -557,7 +560,7 @@ class StudioResources:
             if candidate is UNAVAILABLE:
                 return refusal("unsupported")
             if candidate is TOO_LARGE:
-                return refusal("profile-refused")
+                return refusal("profile-refused", detail=manual_approval.UNDISPLAYABLE)
             if candidate is None:
                 return refusal("profile-unavailable", name=requested["name"])
             if candidate["ref"] != requested:
@@ -571,9 +574,11 @@ class StudioResources:
                 # metadata. Require a checked preview before an interim pick.
                 return refusal("profile-refused")
             if previous and original["name"] == requested["name"] and original != requested:
+                operation.original = original
                 reason = await reselection.approve(operation, previous, candidate)
                 if reason:
-                    return refusal("consent-required", cause=reason, recovery=reselection.recovery(original))
+                    return refusal("consent-required", **manual_approval.outcome_fields(reason, "cause"),
+                                   recovery=reselection.recovery(original))
         native = await self.apply(candidate, operation)
         if native.get("accepted") is False:
             if native["reason"] == "profile-changed" and requested:
@@ -670,10 +675,11 @@ class StudioResources:
         ref = self.recorded["ref"]
         return {"agent": ref["name"], "agentRef": ref, "agentPreview": self.recorded}
 
-    async def restore(self):
+    async def restore(self, *, relay_supported):
         previous = self.recorded
         ref = previous["ref"]
-        operation = self.profile_operation = reselection.Operation(self, original=ref)
+        token = manual_approval.LOAD if self.opening_load and relay_supported else None
+        operation = self.profile_operation = reselection.Operation(self, original=ref, manual_operation=token)
         try:
             operation.require_current()
             candidate = await self.inspect(ref["name"], revision_bound=self.guarded())
@@ -681,7 +687,7 @@ class StudioResources:
             if candidate is UNAVAILABLE:
                 raise reselection.load_error("guard-unavailable", ref)
             if candidate is TOO_LARGE:
-                raise reselection.load_error("unanswered", ref)
+                raise reselection.load_error(manual_approval.UNDISPLAYABLE, ref)
             if candidate is None:
                 return False
             if candidate["ref"] != ref:

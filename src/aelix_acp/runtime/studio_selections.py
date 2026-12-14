@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+import json
 import os
 from pathlib import Path
 import stat
 from threading import Thread
+import unicodedata
 
 from .profile_refs import file_stamp
-from . import profile_reselection
+from . import manual_approval, profile_reselection
 from .resource_identifiers import safe_label
 
 EFFECTS = {"tool": "next_request", "skill": "next_request", "mcp": "restart"}
@@ -75,22 +77,23 @@ class SelectionTargetIO:
 
 
 class SelectionWrite(profile_reselection.Operation):
-    def __init__(self, resources):
-        super().__init__(resources)
+    def __init__(self, resources, *, manual_operation=None):
+        super().__init__(resources, manual_operation=manual_operation)
         self.reply = None
         self.confirm_id = None
         self.consent_cause = None
         self.confirmation_sent = False
         self.target = None
         self.kind = None
+        self.changes = []
         self.native_keys = {}
 
     def awaiting_native(self):
         return self.reply is not None and not self.reply.done()
 
     def may_confirm_creation(self):
-        return (self.binding is not None and self.session.controls.permission_mode == "default"
-                and profile_reselection.host_verified_manual_approval(self))
+        return (self.target is not None and self.target.path.name == "settings.json" and not self.target.exists
+                and self.session.controls.permission_mode == "default" and manual_approval.available(self))
 
     def claim_confirmation(self, event):
         identifier = event.get("id")
@@ -116,6 +119,37 @@ class SelectionWrite(profile_reselection.Operation):
 
 def file_label(kind):
     return ".aelix/" + ("mcp.json" if kind == "mcp" else "settings.json")
+
+
+# Characters that could end, break or reorder a card line.
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def escaped(character):
+    code = ord(character)
+    if code > 0xFFFF:  # As a JSON surrogate pair.
+        code -= 0x10000
+        return f"\\u{0xD800 + (code >> 10):04x}\\u{0xDC00 + (code & 0x3FF):04x}"
+    return f"\\u{code:04x}"
+
+
+def shown_keys(keys):
+    """The keys as JSON for a card line, with each hidden character escaped."""
+    text = json.dumps(keys, ensure_ascii=False)
+    return "".join(escaped(c) if unicodedata.category(c) in HIDDEN_CATEGORIES else c for c in text)
+
+
+def creation_consent(operation):
+    """The first-file card's fixed consent fields, and the description that shows them."""
+    mode = operation.session.controls.permission_mode
+    turn_on = [edit["key"] for edit in operation.changes if edit["on"]]
+    turn_off = [edit["key"] for edit in operation.changes if not edit["on"]]
+    # The keys are the binding's public selection keys from the request.
+    summary = {**manual_approval.permission_consent(mode), "projectFile": file_label(operation.kind),
+               "creates": True, "kind": operation.kind, "turnOn": turn_on, "turnOff": turn_off}
+    lines = [CREATE_TITLE, manual_approval.permission_line(mode),
+             f"Selections ({operation.kind}): turn on {shown_keys(turn_on)}; turn off {shown_keys(turn_off)}."]
+    return summary, "\n".join(lines)
 
 
 def project_target(session, kind, scopes):

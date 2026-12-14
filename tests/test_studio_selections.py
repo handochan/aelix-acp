@@ -19,6 +19,8 @@ from aelix_acp.wire.transport import encode_frame
 from test_studio_resources import CASES
 
 PREFIX = session_relay.METHOD_PREFIX + "selections/"
+MANUAL_VECTORS = json.loads((Path(__file__).parent / "fixtures/acp-manual-approval-v1.json").read_text(encoding="utf-8"))
+
 LIST_CASES = {
     "tool": ("selections-list-tool-first", "selections-list-tool-next"),
     "skill": ("selections-list-skill",),
@@ -151,11 +153,11 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.writes = {kind: self.write_result("selections-set-" + kind) for kind in LIST_CASES}
         self.server.send = self.send
         self.client_frames = []
-        self.native_confirm = {**CASES["project-file-consent"]["nativeConfirm"],
-                               "title": studio_selections.CREATE_TITLE, "message": studio_selections.CREATE_HINT}
+        self.native_confirm = CASES["project-file-consent"]["nativeConfirm"].copy()
         self.selection_frame = None
         self.permission_sent = asyncio.Event()
         self.permission_outcome = None
+        self.manual = False
         self.confirm = False
         self.reader = asyncio.create_task(self.session.read_rpc())
         self.addAsyncCleanup(self.close_reader)
@@ -260,12 +262,17 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         if frame.get("method") == "session/request_permission":
             self.permission_sent.set()
             if self.permission_outcome is not None:
-                self.server.pending[frame["id"]].set_result({"outcome": self.permission_outcome})
+                tag = frame["params"]["_meta"]["aelix/manualApproval"]
+                self.server.pending[frame["id"]].set_result({
+                    "outcome": self.permission_outcome, "_meta": {"aelix/manualApproval": {"nonce": tag["nonce"]}},
+                })
 
     async def call(self, case, *, payload=None, binding="b-21", wire=False):
         post = CASES[case]["post"]
         params = {"sessionId": self.session.id, "bindingId": binding,
                   "payload": post["payload"] if payload is None else payload}
+        if self.manual and post["method"] == "_aelix/session/selections/set":
+            params["_meta"] = MANUAL_VECTORS["liveSelection"]["params"]["_meta"]
         if wire:
             await self.server.handle({"jsonrpc": "2.0", "id": 7, "method": post["method"], "params": params})
             return self.client_frames[-1]
@@ -579,8 +586,8 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await asyncio.wait_for(prompt, 5), {"stopReason": "end_turn"})
         self.assertFalse(self.calls)
 
-    @patch.object(profile_reselection, "host_verified_manual_approval", return_value=True)
-    async def test_confirm_approve_refuse_cancel_and_timeout(self, _):
+    async def test_confirm_approve_refuse_cancel_and_timeout(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
         self.confirm = True
         self.missing_project_file("skill")
         fixture = CASES["project-file-consent"]
@@ -588,8 +595,7 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
                                       "project-permission-cancel", "project-permission-timeout"), start=1):
             with self.subTest(case=case):
                 vector = CASES[case]
-                self.permission_outcome = (fixture["reply"]["result"]["outcome"] if index == 1
-                                           else vector["permissionOutcome"])
+                self.permission_outcome = vector["permissionOutcome"]
                 payload = {**fixture["post"]["payload"], "requestId": f"019aa123-0001-7000-8000-{index:012d}"}
                 timeout = 0.1 if self.permission_outcome is None else 45
                 self.missing_project_file("skill")
@@ -601,9 +607,38 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
                                  vector["nativeReply"])
                 card = [frame for frame in self.client_frames if frame["method"] == "session/request_permission"][-1]
                 self.assertEqual(card["params"]["toolCall"]["kind"], "edit")
-                self.assertEqual([(o["optionId"], o["kind"]) for o in card["params"]["options"]],
-                                 [("allow-once", "allow_once"), ("reject-once", "reject_once")])
+                self.assertEqual([{key: o[key] for key in ("optionId", "kind")} for o in card["params"]["options"]],
+                                 MANUAL_VECTORS["choices"])
+                tag = card["params"]["_meta"]["aelix/manualApproval"]
+                self.assertRegex(tag["nonce"], r"^[0-9a-f]{64}$")
+                self.assertEqual({k: v for k, v in tag.items() if k != "nonce"}, MANUAL_VECTORS["projectCard"])
+                # Fails on 7855aacf: the card did not say which selections the new file saves.
+                raw = card["params"]["toolCall"]["rawInput"]
+                self.assertEqual(raw["consent"], MANUAL_VECTORS["projectCardConsent"])
+                self.assertEqual(raw["description"].splitlines(), [
+                    studio_selections.CREATE_TITLE,
+                    "Permission mode: Ask (unchanged). Writes need approval: yes (unchanged).",
+                    'Selections (skill): turn on []; turn off ["review"].',
+                ])
         self.assertTrue(any(frame["method"] == "$/cancel_request" for frame in self.client_frames))
+
+    async def test_card_over_the_frame_limit_is_refused_with_the_fixed_detail(self):
+        """Fails on 15cdf66d, which returned a plain unanswered refusal for a card it never sent."""
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
+        self.confirm = True
+        self.missing_project_file("skill")
+        template = self.snapshots["skill"]["items"][0]
+        keys = [f"skill-{index}-" + "x" * 8000 for index in range(10)]
+        self.snapshots["skill"]["items"] += [{**template, "key": key, "label": key} for key in keys]
+        self.permission_outcome = CASES["project-file-consent"]["permissionOutcome"]
+        payload = {**CASES["project-file-consent"]["post"]["payload"],
+                   "changes": [{"key": key, "on": True} for key in keys],
+                   "requestId": "019aa123-0001-7000-8000-000000000099"}
+        self.assertEqual(await self.call("project-file-consent", payload=payload),
+                         MANUAL_VECTORS["undisplayableSelection"])
+        self.assertFalse([frame for frame in self.client_frames if frame["method"] == "session/request_permission"])
+        self.assertEqual([call for call in self.calls if call["type"] == "extension_ui_response"][-1],
+                         {"type": "extension_ui_response", "id": self.native_confirm["id"], "cancelled": True})
 
     async def test_unverified_host_cannot_admit_first_file_creation(self):
         self.confirm = True
@@ -614,14 +649,40 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.client_frames)
         self.assertFalse((self.root / ".aelix/settings.json").exists())
 
-    @patch.object(profile_reselection, "host_verified_manual_approval", return_value=True)
-    async def test_yolo_cannot_create_and_unsupported_kind_is_never_sent(self, _):
+    async def test_yolo_cannot_create_and_unsupported_kind_is_never_sent(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
         self.session.controls.permission_mode = "yolo"
         self.missing_project_file("skill")
         self.assertEqual(await self.call("selections-set-skill"), CASES["project-permission-timeout"]["result"])
         self.session.controls.capabilities["selectionKinds"].remove("skill")
         self.assertEqual(await self.call("relay-error-unsupported"), CASES["relay-error-unsupported"]["result"])
         self.assertFalse(self.mutations)
+
+    async def test_stale_nonce_cannot_confirm_project_file_creation(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
+        self.confirm = True
+        self.missing_project_file("skill")
+        original = self.global_file.read_bytes()
+        write = asyncio.create_task(self.call("selections-set-skill"))
+        await asyncio.wait_for(self.permission_sent.wait(), 5)
+        card = self.client_frames[-1]
+        self.server.pending[card["id"]].set_result(MANUAL_VECTORS["reply"])
+        self.assertEqual(await write, CASES["project-permission-timeout"]["result"])
+        self.assertEqual(self.calls[-1], CASES["project-permission-timeout"]["nativeReply"])
+        self.assertFalse((self.root / ".aelix/settings.json").exists())
+        self.assertEqual(self.global_file.read_bytes(), original)
+
+    async def test_capability_does_not_create_first_mcp_file_or_allow_before_binding_echo(self):
+        self.manual = self.server.manual_approval_enabled = True
+        self.missing_project_file("skill")
+        self.missing_project_file("mcp")
+        self.confirm = True
+        self.assertEqual(await self.call("selections-set-skill"), CASES["project-permission-timeout"]["result"])
+        self.relay.manual_ready = True
+        self.assertEqual(await self.call("selections-set-mcp"), CASES["project-permission-timeout"]["result"])
+        self.assertFalse(self.mutations)
+        self.assertFalse(self.client_frames)
+        self.assertFalse((self.root / ".aelix/mcp.json").exists())
 
     async def test_override_reapplied_before_reply_and_receipts_are_deduped(self):
         self.session.active_tools = []
@@ -691,8 +752,8 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inventory["prompts"][0]["description"], "extension:[redacted credential]")
         self.assertEqual(inventory["mcp"][0]["clientName"], "extension:[redacted credential]")
 
-    @patch.object(profile_reselection, "host_verified_manual_approval", return_value=True)
-    async def test_close_and_rebind_while_waiting_for_consent_reject_late_selection(self, _):
+    async def test_close_and_rebind_while_waiting_for_consent_reject_late_selection(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
         self.confirm = True
         self.missing_project_file("skill")
         for method in ("session/close", "session/load"):
@@ -801,8 +862,8 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.relay.lookup({"requestId": payload["requestId"]}),
                          {"status": "completed", "result": result})
 
-    @patch.object(profile_reselection, "host_verified_manual_approval", return_value=True)
-    async def test_native_busy_and_dialog_cancellation_are_definite_refusals(self, _):
+    async def test_native_busy_and_dialog_cancellation_are_definite_refusals(self):
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
         self.controls["selections/set"] = lambda request: self.reply(
             request, error="Runtime mutations require an idle session")
         self.assertEqual(await self.call("selections-set-tool"), CASES["relay-error-busy"]["result"])
@@ -1260,3 +1321,24 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.session.studio_resources.uncertain)
         self.assertFalse(any(call.get("method") == "tools/set_active" for call in self.calls))
         self.assertEqual(self.session.active_tools, [])
+
+
+class CreationCardTextTests(unittest.TestCase):
+    def test_first_file_card_escapes_characters_that_could_imitate_a_line(self):
+        """Fails on cb7bdc18, which printed these characters raw."""
+        import unicodedata
+        key = "review Permission mode: Yolo (unchanged). \x85‮\x7f\U000e0041"
+        operation = SimpleNamespace(session=SimpleNamespace(controls=SimpleNamespace(permission_mode="default")),
+                                    changes=[{"key": key, "on": True}, {"key": "plain", "on": False}], kind="skill")
+        consent, description = studio_selections.creation_consent(operation)
+        self.assertEqual((consent["turnOn"], consent["turnOff"]), ([key], ["plain"]))
+        lines = description.split("\n")
+        self.assertEqual(lines, description.splitlines())
+        self.assertEqual(len(lines), 3)
+        hidden = {"Cc", "Cf", "Zl", "Zp"}
+        self.assertFalse([c for c in "".join(lines) if unicodedata.category(c) in hidden])
+        prefix, suffix = "Selections (skill): turn on ", "; turn off [\"plain\"]."
+        self.assertTrue(lines[2].startswith(prefix) and lines[2].endswith(suffix), lines[2])
+        self.assertEqual(json.loads(lines[2][len(prefix):-len(suffix)]), [key])
+        self.assertIn("\\u2028", lines[2])
+        self.assertIn("\\udb40\\udc41", lines[2])

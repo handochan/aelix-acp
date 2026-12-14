@@ -159,6 +159,8 @@ class SessionRelay:
     def __init__(self, session, binding_id, *, clock=time.monotonic):
         self.session = session
         self.binding_id = binding_id
+        # Live manual operations can start once this binding echo is queued.
+        self.manual_ready = False
         self.identifiers = ResourceIdentifiers()
         self.clock = clock
         self.turn_id = None
@@ -451,12 +453,12 @@ class SessionRelay:
             raise ProtocolError("Invalid profile name")
         return await self.session.studio_resources.show(payload["name"], fits_resource_reply)
 
-    async def profiles_use(self, payload, *, response_id):
+    async def profiles_use(self, payload, *, response_id, manual_operation=None):
         require_fields(payload, {"profile", "requestId"})
         profile = payload["profile"]
         if profile is not None and not valid_ref(profile):
             raise ProtocolError("Invalid profile reference")
-        return await self.resource_write("profiles/use", profile, payload["requestId"], response_id)
+        return await self.resource_write("profiles/use", profile, payload["requestId"], response_id, manual_operation)
 
     async def tools_set_active(self, payload, *, response_id):
         require_fields(payload, {"names", "requestId"})
@@ -471,7 +473,7 @@ class SessionRelay:
             raise ProtocolError("Invalid selection kind")
         return value
 
-    async def selections_set(self, payload, *, response_id):
+    async def selections_set(self, payload, *, response_id, manual_operation=None):
         require_fields(payload, {"scope", "kind", "changes", "requestId"})
         if payload["scope"] == "global":
             raise ProtocolError("Global selections require the management helper.", SCOPE_DENIED)
@@ -489,9 +491,9 @@ class SessionRelay:
                 raise ProtocolError("Expected unique selection keys and boolean values")
             keys.add(key)
         return await self.resource_write(studio_selections.SET, {"kind": kind, "changes": changes},
-                                         payload["requestId"], response_id)
+                                         payload["requestId"], response_id, manual_operation)
 
-    async def resource_write(self, method, value, request_id, response_id):
+    async def resource_write(self, method, value, request_id, response_id, manual_operation=None):
         key = request_key(request_id)
         try:
             fingerprint = hashlib.sha256(
@@ -506,13 +508,19 @@ class SessionRelay:
             return resource_write_result(await asyncio.shield(receipt.outcome))
         session = self.session
         operation_type = studio_selections.SelectionWrite if method == studio_selections.SET else profile_reselection.Operation
-        operation = operation_type(session.studio_resources)
+        operation = operation_type(session.studio_resources, manual_operation=manual_operation)
         try:
             result = await self.apply_resource(method, value, operation)
         except (Exception, asyncio.CancelledError) as error:
             if operation.uncertain_effect:
                 session.studio_resources.mark_uncertain()
                 outcome = {"status": "unknown"}
+            elif (isinstance(error, profile_reselection.Stopped) and method == "profiles/use"
+                  and operation.original is not None):
+                # Retirement can wake the outer write scope before select()
+                # receives the cancelled card. Preserve its D16 recovery.
+                outcome = {"status": "completed", "result": refusal(
+                    "consent-required", cause="cancelled", recovery=profile_reselection.recovery(operation.original))}
             else:
                 outcome = {"status": "completed", "rpcCode": getattr(error, "code", -32603)}
             if isinstance(error, asyncio.CancelledError):
