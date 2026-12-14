@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import ANY, AsyncMock, patch
 
 from aelix_acp.runtime import session_relay
-from aelix_acp.runtime.profile_refs import POLICY_FIELDS, file_identity, preview, profile_ref, public_preview
+from aelix_acp.runtime.profile_refs import (POLICY_FIELDS, file_identity, preview, profile_ref, public_preview,
+                                            redact, safe_preview)
 from aelix_acp.server import Server, Session
 from aelix_acp.wire.errors import BackendError, ProtocolError
 
@@ -105,7 +106,7 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fixture_hash_and_profile_ref_vectors(self):
         self.assertEqual(hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
-                         "c5341c0d677faa21ba8294ec3350edabc3a15942889529df4e8c6b4a00f53627")
+                         "a35b7a631f9441701f5211d2dd503c6d19e1a00ee49547b8be133e999b4f46c2")
         self.assertEqual(len(CASES), 137)
         for vector in CASES["profile-ref"]["vectors"]:
             ref = vector["ref"]
@@ -409,6 +410,118 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("keep this.", result["promptPreview"])
                 else:
                     self.assertEqual(result["promptPreview"], "")
+
+    async def test_path_like_authority_fields_are_redacted_and_withhold_consent(self):
+        result = safe_preview({
+            **QUIET,
+            "provider": r"path:C:\AUTHORITY_CANARY folder\provider",
+            "model": "https://AUTHORITY_CANARY@example.invalid/model",
+            "tools": ["//server/AUTHORITY_CANARY share/tool"],
+            "skills": ["external://server/AUTHORITY_CANARY share/skill"],
+            "policy": {**QUIET["policy"],
+                       "excludeTools": [r"\\?\C:\AUTHORITY_CANARY folder\tool"],
+                       "extensions": [r"%USERPROFILE%\AUTHORITY_CANARY folder\ext"],
+                       "thinking": "file:///private/AUTHORITY_CANARY folder/policy",
+                       "agents": ["~operator/AUTHORITY_CANARY folder/agent"]},
+        })
+        self.assertFalse(result["safeForConsent"])
+        self.assertNotIn("AUTHORITY_CANARY", json.dumps(result))
+
+    def test_redaction_distinguishes_path_prefixes_from_url_userinfo(self):
+        cases = (
+            ("Read ///private/my files/file.txt", "Read [redacted path]"),
+            ("path:/ private/my files/file.txt", "path:[redacted path]"),
+            ("Open https://example.invalid/public/file.txt", "Open https://example.invalid/public/file.txt"),
+            ("Use git+ssh://fixture%40user:p%40ss@example.invalid/config",
+             "Use [redacted credential]example.invalid/config"),
+            ("Use https://fixture-token@example.invalid/config", "Use [redacted credential]example.invalid/config"),
+            ('Check "file://team@example.invalid/private/file.txt" and continue.',
+             "Check [redacted path] and continue."),
+            (r'Check "/private/part\" with space/file.txt", then continue.',
+             "Check [redacted path], then continue."),
+            # Ordinary text stays readable in D16 displays.
+            *((value, value) for value in (
+                "Pick review / audit without a file.", "읽기/쓰기 권한을 확인하세요.",
+                "Open https://example.invalid/public/a%2Fb now.", "TCP/IP and/or src/lib stay.",
+                "Save 50% off today.", r"Use \d+\s in the regex.", r'Escape quotes as \" inside JSON.',
+                "Ask the operator before any write.")),
+        )
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(redact(value), expected)
+
+    def test_card_consent_vector_and_groups_cover_every_displayed_field(self):
+        from aelix_acp.runtime import profile_reselection
+        from aelix_acp.runtime.profile_refs import CONSENT_GROUPS, consent_integrity
+        vectors = json.loads(FIXTURE.with_name("acp-manual-approval-v1.json").read_text(encoding="utf-8"))
+        before, after = safe_preview(QUIET), safe_preview(PROJECT)
+        old, new = consent_integrity(before), consent_integrity(after)
+        self.assertEqual(profile_reselection.consent(before, after, old, new, "default"), vectors["profileCardConsent"])
+        self.assertEqual(profile_reselection.card_lines(before, after, old, new, "default"),
+                         vectors["profileCardDescription"])
+        grouped = [field for fields in CONSENT_GROUPS.values() for field in fields]
+        self.assertEqual(len(grouped), len(set(grouped)))
+        # Scope and approvalMode are card fields of their own. The prompt digest covers truncation.
+        displayed = (set(public_preview(QUIET)) - {"ref", "policy"}) | set(POLICY_FIELDS)
+        self.assertEqual(displayed - set(grouped), {"source", "approvalMode", "promptTruncated"})
+
+    async def test_preview_keeps_consent_digests_and_refuses_consent_for_undisplayed_native_fields(self):
+        from aelix_acp.runtime.profile_refs import consent_integrity, valid_integrity
+        native = {
+            "body": "Ask before writes.\r\nThen review /private/fixture.txt", "file_path": str(self.root / "quiet.md"),
+            "description": "Review only", "system_prompt": QUIET["promptMode"], "provider": None, "model": None,
+            "skills": [], "tools": [], "approval_mode": "inherit",
+            **{field: QUIET["policy"][name] for name, field in POLICY_FIELDS.items()},
+        }
+        candidate = preview(native, QUIET["ref"], QUIET["source"])
+        self.assertTrue(valid_integrity(candidate["integrity"]))
+        # The digests and lengths cover native's values as returned, line endings included.
+        self.assertEqual((candidate["integrity"]["promptLength"], candidate["integrity"]["descriptionLength"]),
+                         (len(native["body"]), len(native["description"])))
+        lf = preview({**native, "body": native["body"].replace("\r\n", "\n")}, QUIET["ref"], QUIET["source"])
+        self.assertNotEqual(lf["integrity"]["prompt"], candidate["integrity"]["prompt"])
+        stored = safe_preview(json.loads(json.dumps(candidate)), stored=True)
+        self.assertEqual(stored["integrity"], candidate["integrity"])
+        self.assertNotIn("integrity", public_preview(candidate))
+        self.assertNotIn("/private/", json.dumps(candidate))
+        # The digests compare the raw text, not its redacted display.
+        other = preview({**native, "body": "Ask before writes.\nThen review /private/other.txt"},
+                        QUIET["ref"], QUIET["source"])
+        self.assertEqual(other["promptPreview"], candidate["promptPreview"])
+        self.assertNotEqual(other["integrity"]["prompt"], candidate["integrity"]["prompt"])
+        self.assertEqual(other["integrity"]["tools"], candidate["integrity"]["tools"])
+        # A native field that the preview does not project leaves no digests to describe it.
+        extra = preview({**native, "mcp_servers": ["fixture"]}, QUIET["ref"], QUIET["source"])
+        self.assertNotIn("integrity", extra)
+        self.assertIs(extra["safeForConsent"], False)
+        self.assertIsNone(consent_integrity(extra))
+        # A saved record without digests stands for itself only when nothing was redacted, truncated or emptied.
+        self.assertIsNotNone(consent_integrity(safe_preview(QUIET)))
+        self.assertIsNone(consent_integrity({k: v for k, v in candidate.items() if k != "integrity"}))
+        for legacy in ({**QUIET, "tools": ["[redacted path]"]}, {**QUIET, "skills": ["[redacted credential]"]},
+                       {**QUIET, "policy": {**QUIET["policy"], "agents": ["[redacted path]"]}},
+                       {**QUIET, "promptTruncated": True}, {**QUIET, "promptPreview": ""}, {**QUIET, "description": ""},
+                       # Values at a display cut length may have lost their end.
+                       {**QUIET, "description": "d" * 1024}, {**QUIET, "promptPreview": "p" * 512},
+                       {**QUIET, "tools": ["t" * 512]}, {**QUIET, "policy": {**QUIET["policy"], "thinking": "h" * 512}}):
+            with self.subTest(legacy=legacy):
+                self.assertIsNone(consent_integrity(safe_preview(legacy, stored=True)))
+
+    async def test_skill_and_extension_digests_use_native_paths(self):
+        """Fails on cb7bdc18, which digested the display labels."""
+        native = {
+            "body": "Review only.", "file_path": str(self.root / "quiet.md"), "description": "Review only",
+            "system_prompt": QUIET["promptMode"], "provider": None, "model": None, "skills": [], "tools": [],
+            "approval_mode": "inherit", **{field: QUIET["policy"][name] for name, field in POLICY_FIELDS.items()},
+        }
+        for field, group in (("skills", "skills"), ("extensions", "extensions")):
+            # A format character shows as a space, so both directories have the same label.
+            first, second = (preview({**native, field: [str(self.root / folder / "SKILL.md")]}, QUIET["ref"], QUIET["source"])
+                             for folder in ("a b", "a\u200bb"))
+            with self.subTest(field=field):
+                shown = (lambda item: item["skills"] if field == "skills" else item["policy"]["extensions"])
+                self.assertEqual(shown(first), shown(second))
+                self.assertNotEqual(first["integrity"][group], second["integrity"][group])
 
     async def test_large_catalog_limit_one_uses_one_native_discovery_pass(self):
         del self.resources.inspect

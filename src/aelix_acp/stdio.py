@@ -102,10 +102,11 @@ class StdinReader:
             except RuntimeError:
                 pass  # The loop has already closed.
 
-    def _end_input(self, tail=b""):
+    def _end_input(self):
         self._notify_end()
-        if not tail or self._deliver(tail):
-            self._deliver(b"")
+        # A partial write at teardown may still contain valid JSON. Only LF
+        # commits a frame, so discard any buffered tail.
+        self._deliver(b"")
 
     def _pump(self):
         buffer = b""
@@ -113,7 +114,7 @@ class StdinReader:
             while not self.stopped.is_set():
                 chunk = os.read(self.fd, 4096)
                 if not chunk:
-                    self._end_input(buffer)
+                    self._end_input()
                     return
                 buffer += chunk
                 while b"\n" in buffer:

@@ -382,11 +382,13 @@ Reopen the session before mutating again when the worker and saved preferences
 may have diverged.
 
 Studio's relay saves `agentRef` and a bounded, redacted `agentPreview`.
+The saved preview also keeps `integrity`: a SHA-256 digest of each card
+consent group's values as native returned them, including the whole prompt,
+and the lengths of the prompt and description.
 On load, a matching ref restores with the saved model, permission mode and
 verified tool override. Direct management, `/agents use`, and name-only
-restoration keep the legacy name-based behavior. For drift, ACP asks
-once through `session/request_permission`, including the original and
-candidate source, revision and changed fields in the card. A stale explicit
+restoration keep the legacy name-based behavior. For drift, ACP asks once
+through `session/request_permission` with the card described below. A stale explicit
 pick returns `profile-changed` before the card. Decline, cancellation, 45-second
 timeout, and a candidate that changes again during apply require restoring
 the original profile and reopening the same conversation. A load refusal
@@ -404,15 +406,107 @@ preferences. The native call can already have changed runtime or history
 state. A file change from A to B and back to A can pass both checks while B is
 applied. [Native guard request](https://github.com/handochan/aelix-ai/issues/925)
 
-ACP binds drift approval to the pending or live binding, worker, operation,
-and cancellation generation. Drift approval remains disabled pending the
-authenticated, binding-bound confirmation signal in Host #76. Until it
-lands, ACP returns recovery before applying a changed recorded profile.
-Host #76 must tie the candidate and manual confirmation to the live or
-opening binding generation and withdraw pending cards on retirement, Stop,
-or ACP withdrawal. The adapter rechecks operation lifetime after native
-apply, at SQLite commit admission, and before publishing the binding.
-[Host #76](https://github.com/handochan/aelix-studio-host/issues/76)
+### Studio manual approval v1
+
+The protected Studio relay offers `"aelix/manualApproval":{"version":1}`
+in `initialize.params.clientCapabilities._meta` on its validated standalone
+`builtin-aelix` connection. ACP acknowledges the same value in
+`agentCapabilities._meta` when H1 is also negotiated. Consent requires this
+handshake on the current connection. Without it, profile drift returns
+recovery and first-file creation returns `consent-required` with
+`cause:"unanswered"`. The connection's authority ends on disconnect.
+[ACP #72 wire contract](https://github.com/handochan/aelix-acp/issues/72#issuecomment-7177157156) ·
+[Host #76 trust decision](https://github.com/handochan/aelix-studio-host/issues/76#issuecomment-7176860013)
+
+During opening `session/load`, ACP can issue the profile card for the
+requested session and provisional H1 binding before returning the echo. The
+card uses `operation:"load"` and `purpose:"profile-reselection"`. Live
+`_aelix/session/profiles/use` and `_aelix/session/selections/set` can issue a
+card after the binding echo. They use the opaque operation ID from
+`params._meta["aelix/manualApproval"].operation` and the corresponding purpose
+`profile-reselection` or `project-file-create`.
+
+Each card is a `session/request_permission` request of at most 64 KiB with a
+fresh string RPC ID, two one-shot choices (`allow-once` and `reject-once`),
+and a description in `toolCall.rawInput.description`. The card's
+`params._meta["aelix/manualApproval"]` contains `bindingId`, `operation`,
+`purpose`, and a 64-character lowercase hexadecimal `nonce`. The selected
+reply must match the pending RPC ID and echo the nonce in
+`result._meta["aelix/manualApproval"].nonce`. ACP accepts LF-terminated
+frames and consumes each answer once.
+
+The operation holds the candidate or native dialog ID, worker, binding, and
+cancellation generation across the decision. ACP withdraws the card on Stop,
+a matching `$/cancel_request`, replacement, retirement, or expiry. When idle
+Stop drops a card, Host is expected to forward a generation-fenced
+`session/cancel` to the surviving ACP binding and order the next write after
+the cancelled operation settles. Until that forwarding is available, ACP's
+45-second fallback bounds the approval wait. A follow-on write can return
+`busy` during that wait or native refusal cleanup. [Host PR #87](https://github.com/handochan/aelix-studio-host/pull/87)
+
+A declined, cancelled, or unanswered card follows the D16 refusal or recovery
+path. ACP rechecks profile operation lifetime at native application, SQLite
+commit admission, and binding publication.
+
+Host shows a card's title, `rawInput.description` and choices. Neither card
+carries free text from a profile or a request. The description holds only
+lines that ACP writes, and the enumerated `rawInput.consent` object holds the
+same values. The profile card shows the profile's name, which D16 validates.
+The first-file card lists the request's public selection keys, with each
+control, format, line separator and paragraph separator character escaped as
+`\uXXXX`.
+
+| Purpose | `rawInput.consent` |
+|---|---|
+| `profile-reselection` | `permissionMode` and `writesNeedApproval` before and after (the session's Ask or Yolo mode, which the card leaves as it is); the profile's `approvalMode` and `scope` before and after; `changed` or `unchanged` for `tools`, `skills`, `extensions`, `delegation`, `model`, `prompt` and `description`; and `characters` before and after for the prompt and the description |
+| `project-file-create` | `permissionMode`, `writesNeedApproval`, `projectFile:".aelix/settings.json"`, `creates:true`, `kind`, and the request's public `turnOn` and `turnOff` keys |
+
+The profile card also shows both revisions. Its groups cover every displayed
+field except `source`, whose scope the card shows, and `approvalMode`, which
+has a line of its own. `promptTruncated` needs no group, because the prompt
+digest covers the whole prompt. ACP compares the groups through the
+`integrity` digests. An edit anywhere in the prompt or description, of any length,
+therefore gets a card that reports the group as changed with both character
+counts. ACP compares a saved record without digests through its own values,
+and only when none of them was redacted, truncated or emptied. A value at a
+display cut length counts as truncated: 1,024 characters for the description
+and 512 for other text.
+
+ACP sends no card when these fields cannot describe the change. That happens
+when native returns a profile field that the preview does not project, or when
+a saved record without digests may not hold exact values. A card frame over
+64 KiB is not sent either, nor is a card for a preview over 24 KiB or with a
+list of more than 128 entries. Profile drift on load then returns
+`reason:"unanswered"` with `detail:"undisplayable-change"`. A live
+`profiles/use` returns `consent-required` with `cause:"unanswered"` and the
+same `detail`. Both keep the D16 recovery. A first-file `selections/set` whose
+card frame is too large returns the same `consent-required` refusal with
+`written:[]`. A live pick of a preview over the bound returns
+`profile-refused` with the same `detail`. Studio's current parser accepts
+these refusals. When no group
+changed, for example after a formatting edit, the card says that only the file
+changed.
+
+D16 displays such as `profiles/show`, stale differences and saved previews
+redact absolute Windows and POSIX paths, home-relative paths, credential
+values, known token forms and URL user info. Drive paths and file URIs take
+precedence over URL user info. If a path's end is ambiguous, ACP redacts the
+rest of that line. No card uses this redacted text. `PATH_FORMS` in
+`tests/test_profile_reselection.py` checks that none of its path and
+credential forms reaches a card.
+
+`tests/fixtures/studio-7-d16-v1.json` covers D16 decision outcomes, display
+differences, recovery, and native effects. The negotiation, card and reply
+wire fragments are in `tests/fixtures/acp-manual-approval-v1.json`. They
+include the echoed nonce, the consent and description of the D16 example
+card, and the four `undisplayable-change` refusals. Synchronizing the shared
+D16 fixture in Studio requires updating its renderer and web-host copies and
+the web-host checksum assertion together. Two Studio items go with that
+follow-up. One is a label for `detail:"undisplayable-change"`, which Studio
+now shows as an unanswered approval. The other is keeping the description's
+line breaks in the permission panel.
+[PR #78 review](https://github.com/handochan/aelix-acp/pull/78#issuecomment-7679112097) ·
+[Studio follow-ups](https://github.com/handochan/aelix-acp/pull/78#issuecomment-7684759089)
 
 ### Project selections
 
@@ -499,15 +593,14 @@ Beta allows project writes with this residual risk.
 [Native target guard](https://github.com/handochan/aelix-ai/issues/927) ·
 [Beta decision](https://github.com/handochan/aelix-studio/issues/7#issuecomment-7176049795)
 
-First-time creation of `.aelix/settings.json` uses one standard
-`session/request_permission` card tied to the native confirm ID, operation,
-worker, binding, and cancellation generation. The approval path is disabled
-pending Host #76's authenticated, binding-bound manual confirmation signal.
-Until then, an edit requiring creation returns `consent-required` with
-`cause:"unanswered"` before dispatching a native save. Existing project files
-remain editable. The approval path offers allow once and reject once, with
-withdrawal on Stop, retirement, or 45-second expiry. Project trust is checked
-separately. [Host #76](https://github.com/handochan/aelix-studio-host/issues/76)
+First-time creation of `.aelix/settings.json` requires an Ask session,
+the negotiated manual approval capability, and a live operation ID.
+ACP validates the native confirmation before showing the one-shot card.
+It verifies the target and the dialog's lifetime again before replying to
+native, then runs the normal save readback. An unanswered first-file request
+without the capability returns `consent-required` before native dispatch.
+Existing project files remain editable through the same selection API.
+Project trust is checked separately.
 
 For tools and skills, native saves `defaultTools` or `skills` in
 `.aelix/settings.json`. The effect is `next_request`. A confirmed save can

@@ -38,17 +38,16 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                     process.kill()
                     await process.wait()
 
-    async def test_split_utf8_frame_and_final_partial_line_are_not_lost(self):
+    async def test_split_utf8_frame_is_delivered_and_unterminated_json_is_discarded(self):
         read, write = os.pipe()
         reader = StdinReader(limit=64, fd=read)
         try:
             packet = '한글\n'.encode('utf-8')
             os.write(write, packet[:2])
-            os.write(write, packet[2:] + b'tail')
+            os.write(write, packet[2:] + b'{"jsonrpc":"2.0","id":"tail","result":{}}')
             os.close(write)
             write = None
             self.assertEqual(await asyncio.wait_for(reader.readline(), 2), packet)
-            self.assertEqual(await asyncio.wait_for(reader.readline(), 2), b'tail')
             self.assertEqual(await asyncio.wait_for(reader.readline(), 2), b'')
         finally:
             reader.close()
@@ -80,13 +79,13 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             try:
                 peer.sendall(b"first\nsecond\nthird\n")
                 await asyncio.wait_for(blocked.wait(), 3)
-                peer.sendall(b"still in kernel")
+                peer.sendall(b"still in kernel\npartial tail")
                 peer.shutdown(socket.SHUT_WR)
                 await asyncio.wait_for(ended.wait(), 3)
                 self.assertEqual(reader.queue.qsize(), 2)
                 async with asyncio.timeout(3):
                     frames = [await reader.readline() for _ in range(5)]
-                self.assertEqual(frames, [b"first\n", b"second\n", b"third\n", b"still in kernel", b""])
+                self.assertEqual(frames, [b"first\n", b"second\n", b"third\n", b"still in kernel\n", b""])
                 self.assertEqual(notifications, [True])
             finally:
                 reader.close()

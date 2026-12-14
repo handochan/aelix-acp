@@ -27,7 +27,8 @@ from .wire.process import terminate_owned
 from .stdio import write_diagnostic
 from .wire.transport import encode_frame
 from . import image_policy
-from .runtime import native_frames, native_history, profile_reselection, session_lock, studio_selections, transcript
+from .runtime import (native_frames, native_history, profile_reselection, session_lock,
+                      session_relay, studio_selections, transcript)
 from .runtime.controls import SessionControls, MODE_IDS
 from .runtime.context import SessionContext
 from .runtime.provider_errors import provider_failure_kind
@@ -494,7 +495,7 @@ class Session:
             await self.selector_startup(nonce, "begin")
         if saved_agent:
             if self.studio_resources.recorded is not None:
-                if not await self.studio_resources.restore():
+                if not await self.studio_resources.restore(relay_supported=session_relay.supports_running_input(self.state)):
                     raise ProtocolError("Restore or recreate that profile, then open the session again.",
                                         -32004, {"kind": "profile_unavailable", "profile": saved_agent})
             else:
@@ -1493,21 +1494,26 @@ class Session:
             try:
                 operation.require_current()
                 if operation.may_confirm_creation():
+                    consent, description = studio_selections.creation_consent(operation)
                     params = {
                         "sessionId": self.id,
                         "toolCall": {
                             "toolCallId": "selection-create-" + uuid.uuid4().hex,
                             "title": "Create project settings?", "kind": "edit", "status": "pending",
-                            "rawInput": {"description": studio_selections.CREATE_TITLE},
+                            "rawInput": {"description": description, "consent": consent},
                         },
                         "options": [
-                            {"optionId": "allow-once", "name": "Create this file", "kind": "allow_once"},
-                            {"optionId": "reject-once", "name": "Do not create", "kind": "reject_once"},
+                            {"optionId": "allow-once", "name": "Create once", "kind": "allow_once"},
+                            {"optionId": "reject-once", "name": "Decline", "kind": "reject_once"},
                         ],
                     }
-                    async with asyncio.timeout(profile_reselection.APPROVAL_SECONDS):
-                        cause = await profile_reselection.request_approval(
-                            operation, params, timeout=profile_reselection.APPROVAL_SECONDS)
+                    def require_dialog():
+                        operation.require_current()
+                        if operation.confirm_id != confirm_id or not operation.awaiting_native():
+                            raise profile_reselection.Stopped()
+
+                    cause = await profile_reselection.request_approval(
+                        operation, "project-file-create", params, before_send=require_dialog)
                 if cause is None:
                     await self.server.selection_target_io.run(operation.target.require_version, operation.target.before)
                 # The native dialog or binding may have ended during the

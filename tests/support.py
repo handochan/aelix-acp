@@ -35,7 +35,7 @@ class AcpClient:
         process = await asyncio.create_subprocess_exec(*argv, cwd=str(root), env=env, stdin=-1, stdout=-1, stderr=-1)
         client = cls(process)
         client.tasks = [asyncio.create_task(client.read()), asyncio.create_task(client.read_errors())]
-        await client.request("initialize", {"protocolVersion": 1, "clientCapabilities": capabilities or {}})
+        client.initialize_result = await client.request("initialize", {"protocolVersion": 1, "clientCapabilities": capabilities or {}})
         return client
 
     async def send(self, value):
@@ -70,7 +70,7 @@ class AcpClient:
                         self.tasks.append(asyncio.create_task(self.answer_permission(message)))
                         continue
                     if message["method"] == "session/request_permission":
-                        result = {"outcome": {"outcome": "selected", "optionId": self.permission}}
+                        result = self.permission_result(message, self.permission)
                     elif self.dialog:
                         result = self.dialog(message["params"])
                     else:
@@ -85,12 +85,19 @@ class AcpClient:
                 if not future.done():
                     future.set_exception(RuntimeError("Adapter stdout closed: " + self.stderr.decode(errors="replace")[-3000:]))
 
+    def permission_result(self, message, option):
+        outcome = {"outcome": "cancelled"} if option is None else {"outcome": "selected", "optionId": option}
+        result = {"outcome": outcome}
+        manual = message["params"].get("_meta", {}).get("aelix/manualApproval")
+        if manual is not None:
+            result["_meta"] = {"aelix/manualApproval": {"nonce": manual["nonce"]}}
+        return result
+
     async def answer_permission(self, message):
         option = self.permission(message["params"])
         if asyncio.iscoroutine(option):
             option = await option
-        outcome = {"outcome": "cancelled"} if option is None else {"outcome": "selected", "optionId": option}
-        await self.send({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}})
+        await self.send({"jsonrpc": "2.0", "id": message["id"], "result": self.permission_result(message, option)})
 
     async def read_errors(self):
         while chunk := await self.process.stderr.read(4096):

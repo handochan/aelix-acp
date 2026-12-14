@@ -18,20 +18,48 @@ POLICY_FIELDS = {
     "thinking": "thinking", "role": "role", "outputCap": "output_cap",
     "timeoutMs": "timeout_ms", "agents": "agents",
 }
+# Every field of native's agents/show profile that the preview projects.
+NATIVE_FIELDS = frozenset({
+    "name", "scope", "file_path", "filePath", "ref", "description", "body", "system_prompt",
+    "provider", "model", "tools", "skills", "approval_mode", *POLICY_FIELDS.values(),
+})
+# A manual card's consent groups, by preview field. promptPreview stands for
+# the whole prompt. Scope and approvalMode are card fields of their own.
+CONSENT_GROUPS = {
+    "tools": ("tools", "builtinTools", "excludeTools"),
+    "skills": ("skills", "inheritSkills"),
+    "extensions": ("extensions", "inheritExtensions"),
+    "delegation": ("role", "agents", "outputCap", "timeoutMs"),
+    "model": ("provider", "model", "thinking"),
+    "prompt": ("promptMode", "contextFiles", "promptPreview"),
+    "description": ("description",),
+}
+TEXT_LENGTHS = {"prompt": "promptPreview", "description": "description"}
 
 
 MAX_PREVIEW_BYTES = 24 * 1024
+# Display cuts. A saved value at a cut length may have lost its end.
+DESCRIPTION_CHARS = 1024
+PREVIEW_CHARS = 512
 MAX_REDACTION_INPUT = 16384
-PATH_START = r"(?:file://|[a-z]:[\\/]|\\\\|/(?!/))"
+# Absolute paths can contain spaces and quote characters. In free text,
+# redact through the line unless a double quote gives an unambiguous end.
+# Treat the slashes of an ordinary URL scheme as part of the URL.
+PATH_COMPONENT = r"(?=[^/\s]|[ \t]+[^\n/]+/)"
+UNC_SLASHES = rf"(?:(?<!:)|(?<=external:))/{{2,}}{PATH_COMPONENT}"
+HOME_PATH = r"(?:~[\w.-]*|\$HOME|\$\{HOME\}|%USERPROFILE%)[\\/]"
+PATH_START = rf"(?:file:/|[a-z]:[\\/]|\\\\|{UNC_SLASHES}|{HOME_PATH}|/{PATH_COMPONENT})"
 REDACTION = re.compile(
     r"""(?ix)(?P<key>(?<!\w)["']?(?:api[_ -]?key|password|passwd|secret|"""
     r"""(?:access|refresh|auth)[_ -]?token|authorization)["']?[ \t]*[:=][ \t]*)"""
     r"""|(?P<bearer>\bbearer[ \t]+)"""
+    rf"""|(?P<quoted_path>"(?={PATH_START}))"""
+    rf"""|(?P<line_path>(?:(?<![\w/\\.]){PATH_START}|['`]{PATH_START})[^\n]*)"""
     r"|(?P<secret>\b(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{8,}"
-    r"|\bhttps?://[^\s/]+:[^\s/@]+@)"
-    r"""|(?P<quoted_path>["'](?=""" + PATH_START + r"))"
-    r"""|(?P<path>(?<![\w:/\\.])""" + PATH_START + r"""[^\s<>\x22\x27]+)"""
+    r"""|\b[a-z][a-z0-9+.-]*://[^\s/?#<>"`]+@)"""
 )
+MARKER = re.compile(r"\[redacted (?:path|credential)\]")
+LEGACY_REDACTION_REMAINDER = re.compile(r"(\[redacted (?:path|credential)\])[^\r\n]*")
 AUTH_SCHEME = re.compile(r"(?:bearer|basic|token)[ \t]+", re.IGNORECASE)
 SCALAR_END = re.compile(r"""[^\s,;\]}]+""")
 BLOCK = re.compile(r"[|>](?:[+-][1-9]?|[1-9][+-]?)?[ \t]*(?:#[^\n]*)?\n")
@@ -60,6 +88,20 @@ def quoted_end(value, start):
         else:
             index += 1
     return None
+
+
+def quoted_path_end(value, start):
+    end = quoted_end(value, start)
+    if end is None:
+        return None
+    newline = value.find("\n", end)
+    line_end = len(value) if newline < 0 else newline
+    # A raw quote can occur within a POSIX filename. Path text immediately
+    # after the quote, or another quote on the line, makes the end ambiguous.
+    if (value.find('"', end, line_end) >= 0
+            or (end < line_end and not value[end].isspace() and value[end] not in ",.;:!?)]}")):
+        return line_end
+    return end
 
 
 def block_end(value, start, after_header):
@@ -99,11 +141,15 @@ def credential_end(value, match):
     return scalar.end() if scalar else start
 
 
-def redact(value):
+def redact(value, *, stored=False):
     # Work on complete spans before applying any display-length cutoff.
     if len(value) > MAX_REDACTION_INPUT:
         return ""
     value = value.replace("\r\n", "\n").replace("\r", "\n")
+    if stored:
+        # Older previews could leave a path suffix after either marker, since
+        # a drive path with @ could be mistaken for URL user info.
+        value = LEGACY_REDACTION_REMAINDER.sub(r"\1", value)
     pieces = []
     position = 0
     while match := REDACTION.search(value, position):
@@ -112,21 +158,21 @@ def redact(value):
         if kind in {"key", "bearer"}:
             end = credential_end(value, match)
         elif kind == "quoted_path":
-            end = quoted_end(value, match.start())
+            end = quoted_path_end(value, match.start())
         if end is None:
             return ""  # The extent of this value cannot be established.
         pieces.append(value[position:match.start()])
-        pieces.append("[redacted path]" if kind in {"path", "quoted_path"} else "[redacted credential]")
+        pieces.append("[redacted path]" if kind in {"line_path", "quoted_path"} else "[redacted credential]")
         if value[end - 1:end] == "\n":
             pieces.append("\n")
         position = end
     return "".join(pieces) + value[position:]
 
 
-def catalog_description(value):
+def catalog_description(value, *, stored=False):
     if not isinstance(value, str):
         raise ValueError("Invalid profile description")
-    return display_text(redact(value))[:1024]
+    return display_text(redact(value, stored=stored))[:DESCRIPTION_CHARS]
 
 
 def display_text(value, *, multiline=False):
@@ -136,6 +182,61 @@ def display_text(value, *, multiline=False):
         character if (multiline and character == "\n") or not unicodedata.category(character).startswith("C")
         else " " for character in value
     )
+
+
+def field_value(preview, field):
+    return preview["policy"][field] if field in POLICY_FIELDS else preview[field]
+
+
+def inexact(value, limit):
+    """Whether a saved display value may differ from native's: redacted, or possibly cut at `limit`."""
+    if isinstance(value, list):
+        return any(inexact(item, limit) for item in value)
+    return isinstance(value, str) and (MARKER.search(value) is not None or len(value) >= limit)
+
+
+def projection_integrity(value):
+    """SHA-256 of each consent group's values, and the lengths of the prompt and description.
+
+    `value(field)` returns a preview field before redaction, with the whole
+    prompt for promptPreview. A card describes a change only through these.
+    """
+    integrity = {}
+    for group, fields in CONSENT_GROUPS.items():
+        data = json.dumps([value(field) for field in fields], ensure_ascii=False, separators=(",", ":"))
+        prefix = f"studio-profile-consent/1\0{group}\0".encode("utf-8")
+        integrity[group] = hashlib.sha256(prefix + data.encode("utf-8", "surrogatepass")).hexdigest()
+    for text, field in TEXT_LENGTHS.items():
+        integrity[text + "Length"] = len(value(field))
+    return integrity
+
+
+def valid_integrity(value):
+    lengths = {text + "Length" for text in TEXT_LENGTHS}
+    return (isinstance(value, dict) and value.keys() == set(CONSENT_GROUPS) | lengths
+            and all(isinstance(value[group], str) and re.fullmatch(r"[0-9a-f]{64}", value[group])
+                    for group in CONSENT_GROUPS)
+            and all(type(value[length]) is int and value[length] >= 0 for length in lengths))
+
+
+def consent_integrity(preview):
+    """The preview's consent digests and text lengths, or None if they cannot be established.
+
+    A saved record without digests stands for its own values only when
+    nothing in it was redacted, truncated, emptied or long enough to have
+    been cut. Native requires a non-empty prompt and description, so an
+    empty display lost its text.
+    """
+    integrity = preview.get("integrity")
+    if valid_integrity(integrity):
+        return integrity
+    values = {field: field_value(preview, field) for fields in CONSENT_GROUPS.values() for field in fields}
+    if (preview.get("safeForConsent", True) is not True or preview["promptTruncated"]
+            or not values["promptPreview"] or not values["description"]
+            or any(inexact(value, DESCRIPTION_CHARS if field == "description" else PREVIEW_CHARS)
+                   for field, value in values.items())):
+        return None
+    return projection_integrity(values.__getitem__)
 
 
 def valid_name(value):
@@ -242,16 +343,25 @@ def preview(native, ref, source):
     policy["extensions"] = path_labels(policy["extensions"], native["file_path"])
     result = {
         "ref": ref, "source": source, "description": catalog_description(native["description"]),
-        "promptMode": native["system_prompt"], "promptPreview": prompt[:512],
-        "promptTruncated": len(raw_prompt) > 512 or len(prompt) > 512, "provider": native["provider"],
+        "promptMode": native["system_prompt"], "promptPreview": prompt[:PREVIEW_CHARS],
+        "promptTruncated": len(raw_prompt) > PREVIEW_CHARS or len(prompt) > PREVIEW_CHARS, "provider": native["provider"],
         "model": native["model"], "tools": native["tools"],
         "skills": path_labels(native["skills"], native["file_path"]),
         "approvalMode": native["approval_mode"], "policy": policy,
     }
     if result["promptTruncated"]:
-        result["omittedPromptDigest"] = hashlib.sha256(raw_prompt[512:].encode("utf-8")).hexdigest()
+        result["omittedPromptDigest"] = hashlib.sha256(raw_prompt[PREVIEW_CHARS:].encode("utf-8")).hexdigest()
     if not valid_preview(result, ref):
         raise ValueError("Invalid native profile preview")
+    if NATIVE_FIELDS.issuperset(native):
+        # The digests cover native's values exactly as agents/show returned them,
+        # including skill and extension paths rather than their display labels.
+        projection = {**result, **policy, "promptPreview": raw_prompt, "description": native["description"],
+                      "skills": native["skills"], "extensions": native["extensions"]}
+        result["integrity"] = projection_integrity(projection.__getitem__)
+    else:
+        # A card cannot describe a native field that the preview does not project.
+        result["safeForConsent"] = False
     if not prompt and raw_prompt:
         result["safeForConsent"] = False
     return safe_preview(result)
@@ -276,7 +386,7 @@ def valid_preview(value, ref):
         return (
             source == label and optional_text(value["description"]) and isinstance(value["description"], str)
             and value["promptMode"] in ("append", "replace")
-            and isinstance(value["promptPreview"], str) and len(value["promptPreview"]) <= 512
+            and isinstance(value["promptPreview"], str) and len(value["promptPreview"]) <= PREVIEW_CHARS
             and display_text(value["promptPreview"], multiline=True) == value["promptPreview"]
             and type(value["promptTruncated"]) is bool
             and (digest is None or (value["promptTruncated"] and isinstance(digest, str)
@@ -304,11 +414,13 @@ def public_preview(value):
             "policy": {field: value["policy"][field] for field in POLICY_FIELDS}}
 
 
-def safe_preview(value):
+def safe_preview(value, *, stored=False):
     """Whitelist, redact and bound the same representation for cards and SQLite."""
     result = public_preview(value)
     if value.get("omittedPromptDigest"):
         result["omittedPromptDigest"] = value["omittedPromptDigest"]
+    if valid_integrity(value.get("integrity")):
+        result["integrity"] = dict(value["integrity"])
     safe = value.get("safeForConsent", True) is True
 
     def authority(item):
@@ -318,7 +430,7 @@ def safe_preview(value):
                 raise DisplayTooLarge()
             return [authority(entry) for entry in item]
         if isinstance(item, str):
-            filtered = redact(item)[:512]
+            filtered = redact(item, stored=stored)[:PREVIEW_CHARS]
             safe = safe and filtered == item
             return filtered
         return item
@@ -327,9 +439,9 @@ def safe_preview(value):
         result[field] = authority(result[field])
     for field, item in result["policy"].items():
         result["policy"][field] = authority(item)
-    result["description"] = catalog_description(result["description"])
+    result["description"] = catalog_description(result["description"], stored=stored)
     old_prompt = result["promptPreview"]
-    result["promptPreview"] = display_text(redact(old_prompt), multiline=True)[:512]
+    result["promptPreview"] = display_text(redact(old_prompt, stored=stored), multiline=True)[:PREVIEW_CHARS]
     if old_prompt and not result["promptPreview"]:
         safe = False
     if not safe:
