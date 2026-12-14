@@ -25,7 +25,8 @@ jobs:
   native:
     name: Native release and ACP (${{ matrix.target }})
     # Intel's native suite has taken 32 minutes before the image/Stop and packaging steps.
-    timeout-minutes: ${{ matrix.target == 'darwin-x64' && 40 || 20 }}
+    # Windows' pinned suite alone has taken 11-19.7 minutes (passing runs up to 19.2 minutes in total).
+    timeout-minutes: ${{ matrix.target == 'darwin-x64' && 40 || matrix.target == 'win32-x64' && 35 || 20 }}
     strategy:
       fail-fast: false
       matrix:
