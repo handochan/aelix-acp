@@ -8,12 +8,25 @@ import re
 import unittest
 import uuid
 
+from aelix_acp.runtime.session_relay import MAX_RELAY_FRAME
+from aelix_acp.wire.transport import encode_frame
+
 
 FIXTURE = Path(__file__).with_name("fixtures") / "studio-93-s3-v1.json"
 PREFIX = "_aelix/session/"
 RELAY = "aelix/sessionRelay"
 CHILD = "aelix/child"
+MANUAL = "aelix/manualApproval"
 HOPS = {("studio", "host"), ("host", "acp"), ("acp", "native")}
+OPEN_METHODS = {"session/new", "session/load", "session/fork"}
+# Released v0.1.1 control-v1 keys. The Studio-managed launch adds sessionLockErrors; A3 ignores any other key.
+CAPABILITY_KEYS = {"version", "methods", "permissionModes", "thinkingLevels", "activeAgent", "subagentsEnabled",
+                   "selectionKinds"}
+# One frame and one children/list row come from the same native _Row (child_events.state_fields and _row).
+IDENTITY = ("state", "profile", "sessionId", "jobId", "parentToolCallId", "background")
+# v0.1.1's mutation gate refuses children/notices on a non-idle parent before prompt_notices can answer busy.
+NATIVE_GATE_ERRORS = {"IDLE_ONLY": "Runtime mutations require an idle session",
+                      "CLASSIC_RUNNING": "A classic RPC command is still running; retry when it has answered"}
 REQUESTS = {PREFIX + "children/" + name for name in
             ("list", "events", "steer", "wrap-up", "stop", "notices")}
 NOTIFICATIONS = {PREFIX + "children/activity", PREFIX + "children/notice"}
@@ -44,19 +57,19 @@ AREAS = {
 }
 
 
-AREAS["approvals"].update({"composed-load-stop-and-reuse", "owner-private-file-and-error"})
+AREAS["approvals"].update({"composed-load-stop-and-reuse", "owner-private-file-and-error", "child-question-before-echo"})
 AREAS["control"].update({"native-wrap-refused", "native-failure-uncertain", "same-binding-epoch-receipts"})
 AREAS["delivery"].update({"terminal-batch-overflow", "socket-close-on-pressure", "validated-desktop-launch",
                           "same-origin-authenticated-browser", *(f"frame-bytes-{n}" for n in (262143, 262144, 262145))})
 AREAS["negative"].update({"reload-reuses-child-before-dispatch", "wrong-method-direction", "foreign-snapshot-token",
                           "snapshot-cache-full", "confirmed-read-refusal", "logout-after-enqueue", "expired-browser",
                           "wrong-websocket-host", "wrong-websocket-origin", "helper-on-listener", "forged-desktop-launch",
-                          "missing-confirm-csrf"})
+                          "missing-confirm-csrf", "untagged-permission-before-echo"})
 AREAS["negotiation"].update({"write-fence-unproven", "write-fence-stop-only", "mismatched-open-nonce",
                              "malformed-initialize-list", "overlapping-directions", "h2-with-image-grants",
                              "expansion-requires-fresh-open"})
-AREAS["notices"].update({"native-wake-busy", "native-wake-held", "native-wake-refused", "native-wake-disposed",
-                         "arbitrary-wake-key", "retired-wake-key", "notice-outlives-http"})
+AREAS["notices"].update({"native-wake-busy", "native-wake-classic-running", "native-wake-held", "native-wake-refused",
+                         "native-wake-disposed", "arbitrary-wake-key", "retired-wake-key", "notice-outlives-http"})
 AREAS["reconnect"].update({"retention-moves-during-recovery", "typed-refusal-during-recovery",
                            "no-progress-page", "post-ack-buffer-full"})
 
@@ -109,6 +122,11 @@ def load_cases():
 
 def wires(case, **fields):
     return [f["wire"] for f in case["frames"] if all(f["wire"].get(k) == v for k, v in fields.items())]
+
+
+def projected_card(tool_call):
+    """Host's snake_case presentation of an ACP permission tool call."""
+    return {{"toolCallId": "tool_call_id", "rawInput": "raw_input"}.get(k, k): v for k, v in tool_call.items()}
 
 
 def rpc_pairs(case):
@@ -491,6 +509,9 @@ class S3Examples(unittest.TestCase):
             w = f["wire"]
             if w["type"] == "aelix_control":
                 self.assertEqual(set(w), {"id", "type", "method", "params"})
+                if w["method"] == "ui/enable":
+                    # One effective call: v0.1.1 reads an omitted childApprovals as false and revokes the approver.
+                    self.assertEqual(set(w["params"]), {"enabled", "childApprovals"})
                 pairs[f["worker"], w["id"]] = (w, f.get("generation"))
             elif w["type"] == "aelix_child":
                 self.assertEqual(set(w), {"type", "event", "data"})
@@ -512,8 +533,11 @@ class S3Examples(unittest.TestCase):
                     continue
                 method, data = request["method"], w["data"]
                 if method == "capabilities":
-                    self.assertEqual(set(data), {"version", "methods", "permissionModes", "thinkingLevels",
-                                                 "activeAgent", "subagentsEnabled", "selectionKinds"})
+                    # Required keys only: a conforming A3 tolerates additional released keys.
+                    self.assertLessEqual(CAPABILITY_KEYS, set(data))
+                    # Every sample is the Studio-managed launch, so native was started with --rpc-session-lock-errors.
+                    lock_errors = data.get("sessionLockErrors")
+                    self.assertTrue(type(lock_errors) is int and lock_errors == 1)  # session_lock.supported()
                     self.assertEqual(data["methods"], [m for m in order if m in data["methods"]])
                 elif method == "ui/enable":
                     self.assertEqual(set(data), set(request["params"]))
@@ -531,7 +555,9 @@ class S3Examples(unittest.TestCase):
                 elif method == "children/notices":
                     self.assertEqual(set(data), {"started", "placed", "placedInTurn", "reason", "remaining"})
                     self.assertGreaterEqual(data["placedInTurn"], data["placed"])
-                    self.assertIn(data["reason"], {None, "nothing", "busy", "held", "disposed", "refused"})
+                    # "busy" is unreachable here on v0.1.1: the mutation gate answers a non-idle parent first.
+                    self.assertIn(data["reason"], {None, "nothing", "held", "disposed", "refused"})
+                    self.assertEqual(data["started"], data["reason"] is None)
                 elif method == "children/list":
                     self.assertEqual(set(data), {"epoch", "children"})
                     for row in data["children"]:
@@ -558,6 +584,10 @@ class S3Examples(unittest.TestCase):
         seen = set()
         last_seq = {}
         delivered = Counter()
+        # One relaySeq counter per binding: every ACK snapshots it, every subscriber sees a frame under one value.
+        counter = {scope["bindingId"]: g["relaySeq"]} if "relaySeq" in g else {}
+        relayed = {}
+        manual = defaultdict(list)
         for f in case["frames"]:
             w = f["wire"]
             if f.get("transition") == "close-tab-1":
@@ -565,6 +595,7 @@ class S3Examples(unittest.TestCase):
             if w.get("jsonrpc") and w.get("method", "").startswith(PREFIX) and "id" not in w:
                 p = w["params"]
                 ingress[p["bindingId"]] = (w["method"], p["payload"])
+                relayed[p["bindingId"]] = None
                 if w["method"] == PREFIX + "children/activity":
                     payload = p["payload"]
                     if "children" in payload:
@@ -585,7 +616,17 @@ class S3Examples(unittest.TestCase):
             socket = f["socket"]
             cid = data.get("conversationId", data.get("conversation_id"))
             if f.get("operation") == "load":
-                self.assertEqual((socket, name, data["type"]), (g["provisionalOperatorSocket"], "message.stream", "permission"))
+                # A #76 manual card and its removal go to the owner's authenticated connections, outside S3.
+                card = data["msg_id"] if name == "message.stream" else data["id"]
+                self.assertTrue(card.startswith("studio-manual-"))
+                self.assertEqual((data["user_id"], cid), (g["owner"], scope["conversationId"]))
+                self.assertFalse({"bindingId", "relaySeq"} & set(data))
+                if name == "message.stream":
+                    self.assertEqual((data["type"], data["turn_id"]), ("permission", ""))
+                else:
+                    self.assertEqual(set(data), {"user_id", "conversation_id", "id"})
+                    self.assertEqual(name, "confirmation.remove")
+                manual[name, card].append(socket)
                 continue
             key = (socket, cid, data["bindingId"])
             if name == "conversation.subscribeAcpExtensions":
@@ -598,6 +639,7 @@ class S3Examples(unittest.TestCase):
                 self.assertEqual(cid, scope["conversationId"])
                 active.add(key)
                 last_seq[key] = data["relaySeq"]
+                self.assertEqual(data["relaySeq"], counter.setdefault(key[2], data["relaySeq"]))
             elif name == "conversation.unsubscribeAcpExtensions":
                 active.discard(key)
                 subscriptions.discard(key)
@@ -615,10 +657,19 @@ class S3Examples(unittest.TestCase):
                         self.assertEqual((data["method"], data["payload"]), ingress[key[2]])
                         if key in last_seq:
                             self.assertEqual(seq, last_seq[key] + 1)
+                        if relayed[key[2]] is None:  # The first copy takes the binding's next value.
+                            if key[2] in counter:
+                                self.assertEqual(seq, counter[key[2]] + 1)
+                            relayed[key[2]] = counter[key[2]] = seq
+                        self.assertEqual(seq, relayed[key[2]])
                     last_seq[key] = seq
                     delivered[socket] += 1
         if "deliveries" in case["expect"]:
             self.assertEqual(delivered, Counter(case["expect"]["deliveries"]))
+        for (name, card), sockets in manual.items():
+            self.assertEqual(sorted(sockets), sorted(g["ownerConnections"]))
+        self.assertEqual({card for name, card in manual if name == "message.stream"},
+                         {card for name, card in manual if name == "confirmation.remove"})
 
     def check_pages(self, case):
         snapshots = {}
@@ -653,12 +704,57 @@ class S3Examples(unittest.TestCase):
                 snapshots[p["bindingId"], r["epoch"], r["nextPage"]] = remaining, side
         self.assertFalse(snapshots)
 
+    def check_identity(self, case):
+        """One (epoch, id, seq) is one frame, and a row or hint at seq S carries the identity published by S."""
+        events = defaultdict(dict)
+        rows = []
+
+        def record(event):
+            d = event["data"]
+            prior = events[d["epoch"], d["id"]].setdefault(d["seq"], (event["event"], d))
+            self.assertEqual(prior, (event["event"], d))
+
+        for f in case["frames"]:
+            w = f["wire"]
+            if w.get("type") == "aelix_child":
+                record(w)
+            elif w.get("type") == "response" and w["success"] and isinstance(w["data"], dict):
+                for e in w["data"].get("events", []):
+                    record(e)
+                if "children" in w["data"]:
+                    rows += [(w["data"]["epoch"], row) for row in w["data"]["children"]]
+            elif w.get("jsonrpc") and isinstance(w.get("result"), dict):
+                for e in w["result"].get("events", []):
+                    record(e)
+                if "children" in w["result"] and "epoch" in w["result"]:
+                    rows += [(w["result"]["epoch"], row) for row in w["result"]["children"]]
+            elif w.get("method") == PREFIX + "children/activity":
+                payload = w["params"]["payload"]
+                rows += [(payload["epoch"], row) for row in payload.get("children", [])]
+        for epoch, row in rows:
+            seen = events[epoch, row["id"]]
+            states = [seq for seq, (name, _) in seen.items() if name == "state" and seq <= row["seq"]]
+            # Compare only when every frame between the last identity frame and the row's seq is observed.
+            if not states or any(seq not in seen for seq in range(max(states), row["seq"] + 1)):
+                continue
+            last = seen[max(states)][1]
+            for field in IDENTITY:
+                if field in row:
+                    self.assertEqual(row[field], last[field], (row["id"], row["seq"], field))
+            if "end" in row:
+                self.assertEqual(row["end"], last.get("end"))
+            if "wrappingUp" in row:  # A wrap_up frame changes the mark without a state frame.
+                marks = [seen[seq][1]["requested"] for seq in range(max(states) + 1, row["seq"] + 1)
+                         if seen[seq][0] == "wrap_up"]
+                self.assertEqual(row["wrappingUp"], (marks or [last["wrappingUp"]])[-1])
+
     def test_native_shapes_socket_lifetimes_and_snapshots(self):
         for case in self.cases.values():
             with self.subTest(vector=case["id"]):
                 self.check_native(case)
                 self.check_sockets(case)
                 self.check_pages(case)
+                self.check_identity(case)
 
     def test_registration_and_records_match_emission(self):
         regs = self.cases["register-two-children"]
@@ -725,6 +821,57 @@ class S3Examples(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check_sockets(hints)
 
+    def test_delta_review_mutations_are_rejected(self):
+        # A children/list row whose identity differs from the state frame at the same (epoch, id, seq).
+        for field, value in (("jobId", None), ("background", False), ("sessionId", "child-sub-a"), ("state", "running")):
+            with self.subTest(field=field):
+                reload = deepcopy(self.cases["reload-reuses-child-before-dispatch"])
+                wires(reload, type="response")[-1]["data"]["children"][0][field] = value
+                with self.assertRaises(AssertionError):
+                    self.check_identity(reload)
+        # Two subscribers that see one relayed frame under different relaySeq values.
+        split = deepcopy(self.cases["ack-coalesce-single-delivery"])
+        tab2 = [f["wire"]["data"] for f in split["frames"] if f.get("socket") == "tab-2" and "relaySeq" in f["wire"]["data"]]
+        for data, seq in zip(tab2, (1, 2, 3)):
+            data["relaySeq"] = seq
+        with self.assertRaises(AssertionError):
+            self.check_sockets(split)
+        # A boundary filled for compact JSON is 11 bytes over under ACP's encoder.
+        compact = deepcopy(self.cases["frame-bytes-262144"])
+        for w in wires(compact, jsonrpc="2.0") + wires(compact, name="conversation.acpExtension"):
+            (w["params"] if "params" in w else w["data"])["payload"]["value"] = "별" * 87337 + "xx"
+        with self.assertRaises(AssertionError):
+            self.check_frame_bytes(compact)
+        # Capability samples: the Studio-launch key is required, an unknown additional key is tolerated.
+        caps = deepcopy(self.cases["h2-full"])
+        sample = next(w["data"] for w in wires(caps, type="response") if "methods" in w["data"])
+        sample["futureKey"] = True
+        self.check_native(caps)
+        del sample["sessionLockErrors"]
+        with self.assertRaises(AssertionError):
+            self.check_native(caps)
+        # A selection-only ui/enable that omits childApprovals would revoke child approvals.
+        enable = deepcopy(self.cases["h2-full"])
+        del next(w for w in wires(enable, type="aelix_control") if w["method"] == "ui/enable")["params"]["childApprovals"]
+        with self.assertRaises(AssertionError):
+            self.check_native(enable)
+        # v0.1.1 cannot answer children/notices with busy.
+        busy = deepcopy(self.cases["native-wake-held"])
+        wires(busy, type="response")[0]["data"]["reason"] = "busy"
+        with self.assertRaises(AssertionError):
+            self.check_native(busy)
+        # The provisional manual card reaches every owner connection, without S3 binding fields.
+        for mutate in ("one-socket", "binding"):
+            with self.subTest(manual=mutate):
+                composed = deepcopy(self.cases["composed-load-stop-and-reuse"])
+                if mutate == "one-socket":
+                    composed["frames"] = [f for f in composed["frames"]
+                                          if not (f.get("operation") and f.get("socket") == "tab-2")]
+                else:
+                    next(f for f in composed["frames"] if f.get("operation"))["wire"]["data"]["bindingId"] = "b-21"
+                with self.assertRaises(AssertionError):
+                    self.check_sockets(composed)
+
     def test_permissions_across_hops(self):
         for case in self.cases.values():
             asks = {}
@@ -755,14 +902,16 @@ class S3Examples(unittest.TestCase):
                         d = w["data"]
                         live = d["data"]
                         card = live["tool_call"]
-                        if CHILD not in card.get("_meta", {}):
+                        child = card.get("_meta", {}).get(CHILD)
+                        # A foreground child asks inside the running parent prompt; a background one asks idle.
+                        running = case["given"].get("turn") == "active" and not (child or {}).get("background")
+                        self.assertEqual(d["turn_id"], "turn-1" if running else "")
+                        if child is None:
                             continue
                         rpc, (n, params) = next((i, v) for i, v in reversed(asks.items())
                                                 if v[1]["toolCall"]["toolCallId"] == card["tool_call_id"])
-                        projected = {{"toolCallId": "tool_call_id", "rawInput": "raw_input"}.get(k, k): v
-                                     for k, v in params["toolCall"].items()}
                         self.assertEqual(live["session_id"], params["sessionId"])
-                        self.assertEqual(card, projected)
+                        self.assertEqual(card, projected_card(params["toolCall"]))
                         self.assertEqual(live["options"], [{"option_id": o["optionId"], "kind": o["kind"],
                                                             "name": o["name"]} for o in params["options"]])
                         self.assertNotIn(d["msg_id"], pending)
@@ -779,6 +928,11 @@ class S3Examples(unittest.TestCase):
                         for row in w["body"]["data"]:
                             if CHILD not in row.get("tool_call", {}).get("_meta", {}):
                                 continue
+                            if row["id"] not in pending:  # Asked while no socket had an ACK: GET presents it.
+                                rpc, (_, params) = next((i, v) for i, v in reversed(asks.items())
+                                                        if v[1]["toolCall"]["toolCallId"] == row["call_id"])
+                                self.assertNotIn(rpc, [i for i, _, _ in pending.values()])
+                                pending[row["id"]] = (rpc, projected_card(params["toolCall"]), params["options"])
                             rpc, card, options = pending[row["id"]]
                             self.assertNotIn(row["id"], retired)
                             self.assertEqual(row["bindingId"], f["generation"])
@@ -808,14 +962,77 @@ class S3Examples(unittest.TestCase):
                                              [{"type": "extension_ui_response", "id": n["id"], "cancelled": True}])
             self.assertEqual(set(asks), answered)
 
+    def test_permissions_before_the_open_reply(self):
+        for case in self.cases.values():
+            frames = case["frames"]
+            for start, f in enumerate(frames):
+                w = f["wire"]
+                if w.get("method") not in OPEN_METHODS or RELAY not in w["params"].get("_meta", {}):
+                    continue
+                end = next((i for i in range(start, len(frames)) if frames[i]["to"] == "host"
+                            and frames[i]["wire"].get("id") == w["id"] and "method" not in frames[i]["wire"]),
+                           len(frames))
+                for i in range(start, end):
+                    ask = frames[i]["wire"]
+                    if ask.get("method") != "session/request_permission" or MANUAL in ask["params"].get("_meta", {}):
+                        continue
+                    with self.subTest(vector=case["id"], ask=ask["id"]):
+                        # Only a nonconforming peer sends one; H2 cancels it at once and presents nothing.
+                        self.assertTrue(case["given"]["peer"].startswith("nonconforming"))
+                        reply, = [g["wire"] for g in frames[i:] if g["to"] == "acp" and g["wire"].get("id") == ask["id"]]
+                        self.assertEqual(reply["result"], {"outcome": {"outcome": "cancelled"}})
+                        self.assertFalse([g for g in frames if "socket" in g or "http" in g["wire"]])
+        held = self.cases["child-question-before-echo"]
+        order = {key: next(i for i, f in enumerate(held["frames"]) if match(f["wire"])) for key, match in (
+            ("native", lambda w: w.get("type") == "extension_ui_request"),
+            ("echo", lambda w: w.get("id") == 120 and "result" in w),
+            ("ask", lambda w: w.get("method") == "session/request_permission"))}
+        # A3 holds the native question until it has written the open reply.
+        self.assertLess(order["native"], order["echo"])
+        self.assertLess(order["echo"], order["ask"])
+        self.assertFalse(wires(held, name="message.stream"))  # No ACK yet: the confirmations GET presents it.
+
+    def test_native_wake_gate_and_busy_retry(self):
+        for name, gate in (("native-wake-busy", "IDLE_ONLY"), ("native-wake-classic-running", "CLASSIC_RUNNING")):
+            with self.subTest(vector=name):
+                c = self.cases[name]
+                self.assertEqual(c["given"]["nativeGate"], gate)
+                refusal, = [w for w in wires(c, type="response") if not w["success"]]
+                self.assertEqual(refusal["error"], NATIVE_GATE_ERRORS[gate])
+                (wake, unknown), (_, listed), (lookup, status) = rpc_pairs(c)
+                self.assertEqual(wake["params"]["payload"]["requestId"], c["expect"]["retiredWake"])
+                self.assertEqual(unknown["error"]["code"], -33100)  # Untyped text after handoff proves no stage.
+                self.assertIsNone(listed["result"]["notice"])
+                self.assertEqual(lookup["params"]["payload"]["requestId"], c["expect"]["retiredWake"])
+                self.assertEqual(status["result"], {"status": c["expect"]["lookup"]})
+        frames = self.cases["busy-then-idle-shared-wake"]["frames"]
+        at = {f["transition"]: i for i, f in enumerate(frames) if "transition" in f}
+        notices = [(i, f["wire"]) for i, f in enumerate(frames) if f["to"] == "acp"
+                   and f["wire"].get("method") == PREFIX + "children/notices"]
+        (busy_at, busy), (retry_at, retry) = notices[:2]
+        # A3's own turn lock answers busy; Studio keeps the key and retries it once the parent turn has ended.
+        self.assertLess(at["parent-turn-active"], busy_at)
+        self.assertLess(busy_at, at["parent-turn-ended"])
+        self.assertLess(at["parent-turn-ended"], retry_at)
+        self.assertEqual(busy["params"]["payload"], retry["params"]["payload"])
+        self.assertFalse([f for f in frames[busy_at:retry_at] if f["wire"].get("method") == PREFIX + "children/notice"])
+
+    def check_frame_bytes(self, case):
+        """The relay limit counts the stdout line exactly as ACP writes it, without its LF."""
+        raw, = wires(case, jsonrpc="2.0")
+        line = encode_frame(raw)  # Host H1/H2 read the same bytes and compare line.len() after LinesCodec drops LF.
+        self.assertEqual(line, (json.dumps(raw, ensure_ascii=False, allow_nan=False) + "\n").encode())
+        size = len(line) - 1
+        self.assertEqual(size, case["expect"]["lineBytes"])
+        accepted = size <= MAX_RELAY_FRAME
+        self.assertEqual(len(wires(case, name="conversation.acpExtension")), int(accepted))
+        self.assertEqual(len(wires(case, name="conversation.acpExtensionError")), int(not accepted))
+        return size
+
     def test_limits_admission_privacy_and_notice_attribution(self):
-        for size in (262143, 262144, 262145):
-            case = self.cases[f"frame-bytes-{size}"]
-            raw, = wires(case, jsonrpc="2.0")
-            self.assertEqual(len(json.dumps(raw, separators=(",", ":"), ensure_ascii=False).encode()), size)
-            accepted = size <= 256 * 1024
-            self.assertEqual(len(wires(case, name="conversation.acpExtension")), int(accepted))
-            self.assertEqual(len(wires(case, name="conversation.acpExtensionError")), int(not accepted))
+        self.assertEqual(MAX_RELAY_FRAME, 256 * 1024)
+        self.assertEqual([self.check_frame_bytes(self.cases[f"frame-bytes-{n}"]) for n in (262143, 262144, 262145)],
+                         [MAX_RELAY_FRAME - 1, MAX_RELAY_FRAME, MAX_RELAY_FRAME + 1])
         for name in ("logout-after-enqueue", "expired-browser", "wrong-websocket-host", "wrong-websocket-origin",
                      "helper-on-listener", "forged-desktop-launch", "missing-confirm-csrf"):
             frames = self.cases[name]["frames"]

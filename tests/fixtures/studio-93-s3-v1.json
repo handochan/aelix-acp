@@ -120,7 +120,8 @@
           "thinkingLevels": ["off"],
           "activeAgent": null,
           "subagentsEnabled": true,
-          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+          "selectionKinds": ["agent","extension","mcp","skill","tool"],
+          "sessionLockErrors": 1
         }
       },
       "worker": "worker-1"
@@ -470,13 +471,14 @@
           "thinkingLevels": ["off"],
           "activeAgent": null,
           "subagentsEnabled": false,
-          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+          "selectionKinds": ["agent","extension","mcp","skill","tool"],
+          "sessionLockErrors": 1
         }
       },
       "worker": "worker-1"
     },
-    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true}},"worker":"worker-1"},
-    {"from":"native","to":"acp","wire":{"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true}},"worker":"worker-1"},
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true,"childApprovals":false}},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true,"childApprovals":false}},"worker":"worker-1"},
     {
       "from": "acp",
       "to": "host",
@@ -547,13 +549,14 @@
           "thinkingLevels": ["off"],
           "activeAgent": null,
           "subagentsEnabled": false,
-          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+          "selectionKinds": ["agent","extension","mcp","skill","tool"],
+          "sessionLockErrors": 1
         }
       },
       "worker": "worker-1"
     },
-    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true}},"worker":"worker-1"},
-    {"from":"native","to":"acp","wire":{"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true}},"worker":"worker-1"},
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true,"childApprovals":false}},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true,"childApprovals":false}},"worker":"worker-1"},
     {"from":"acp","to":"host","wire":{"$fixture":"delegation-off-jobs-only#/frames/7/wire"}},
     {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"},"exchange":"http-1","generation":"b-21"},
     {"from":"host","to":"studio","wire":{"$fixture":"h1-request-only#/frames/7/wire"},"exchange":"http-1","generation":"b-21"}
@@ -620,7 +623,8 @@
           "thinkingLevels": ["off"],
           "activeAgent": null,
           "subagentsEnabled": true,
-          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+          "selectionKinds": ["agent","extension","mcp","skill","tool"],
+          "sessionLockErrors": 1
         }
       },
       "worker": "worker-1"
@@ -759,8 +763,8 @@
     },
     {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n3","method":"capabilities","params":{}},"worker":"worker-1"},
     {"from":"native","to":"acp","wire":{"$fixture":"h2-full#/frames/4/wire"},"worker":"worker-1"},
-    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true}},"worker":"worker-1"},
-    {"from":"native","to":"acp","wire":{"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true}},"worker":"worker-1"},
+    {"from":"acp","to":"native","wire":{"type":"aelix_control","id":"n4","method":"ui/enable","params":{"enabled":true,"childApprovals":false}},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"type":"response","id":"n4","command":"aelix_control","success":true,"data":{"enabled":true,"childApprovals":false}},"worker":"worker-1"},
     {"from":"acp","to":"host","wire":{"$fixture":"h2-full#/frames/7/wire"}},
     {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/acp-extensions"},"exchange":"http-1","generation":"b-21"},
     {"from":"host","to":"studio","wire":{"$fixture":"h2-full#/frames/9/wire"},"exchange":"http-1","generation":"b-21"},
@@ -884,7 +888,8 @@
           "thinkingLevels": ["off"],
           "activeAgent": null,
           "subagentsEnabled": true,
-          "selectionKinds": ["agent","extension","mcp","skill","tool"]
+          "selectionKinds": ["agent","extension","mcp","skill","tool"],
+          "sessionLockErrors": 1
         }
       },
       "worker": "worker-1"
@@ -3211,6 +3216,12 @@
   },
   "frames": [
     {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":"active-turn","method":"session/prompt","params":{"sessionId":"s-42","prompt":[{"type":"text","text":"Fixture active prompt"}]}},
+      "transition": "parent-turn-active"
+    },
+    {
       "from": "studio",
       "to": "host",
       "wire": {
@@ -3240,6 +3251,12 @@
       "wire": {"status":200,"body":{"success":true,"data":{"result":{"accepted":false,"reason":"busy"}}}},
       "exchange": "52",
       "generation": "b-21"
+    },
+    {
+      "from": "acp",
+      "to": "host",
+      "wire": {"jsonrpc":"2.0","id":"active-turn","result":{"stopReason":"end_turn"}},
+      "transition": "parent-turn-ended"
     },
     {
       "from": "studio",
@@ -4414,7 +4431,7 @@
   "id": "withdraw-only-original",
   "area": "approvals",
   "given": {
-    "parentTurn": "active",
+    "turn": "active",
     "backgroundChild": true,
     "subscribed": ["tab-1"],
     "acknowledgedSockets": ["tab-1"],
@@ -7761,7 +7778,18 @@
     {
       "from": "native",
       "to": "acp",
-      "wire": {"type":"response","id":"n112","command":"aelix_control","success":true,"data":{"$fixture":"new-worker-saved-history#/frames/13/wire/data"}},
+      "wire": {
+        "type": "response",
+        "id": "n112",
+        "command": "aelix_control",
+        "success": true,
+        "data": {
+          "epoch": "21b911dd903b4a0581ac4abe714ecb2f",
+          "children": [
+            {"id":"sub-a","parentToolCallId":"call-1","profile":"worker","state":"starting","end":null,"seq":1,"lowSeq":1,"currentTool":null,"elapsedMs":1,"tokens":0,"cost":0,"model":null,"provider":null,"activity":[],"lastText":null,"stuck":null,"wrappingUp":false,"approval":null,"sessionId":null,"jobId":"job-1","background":true}
+          ]
+        }
+      },
       "exchange": "112",
       "worker": "worker-1",
       "generation": "b-21"
@@ -7769,11 +7797,41 @@
     {
       "from": "acp",
       "to": "host",
-      "wire": {"jsonrpc":"2.0","id":112,"result":{"$fixture":"new-worker-saved-history#/frames/14/wire/result"}},
+      "wire": {
+        "jsonrpc": "2.0",
+        "id": 112,
+        "result": {
+          "epoch": "21b911dd903b4a0581ac4abe714ecb2f",
+          "children": [{"id":"sub-a","parentToolCallId":"call-1","profile":"worker","state":"starting","end":null,"seq":1,"lowSeq":1}],
+          "nextPage": null,
+          "childApprovals": true,
+          "notice": null
+        }
+      },
       "exchange": "112",
       "generation": "b-21"
     },
-    {"from":"host","to":"studio","wire":{"$fixture":"new-worker-saved-history#/frames/15/wire"},"exchange":"112","generation":"b-21"}
+    {
+      "from": "host",
+      "to": "studio",
+      "wire": {
+        "status": 200,
+        "body": {
+          "success": true,
+          "data": {
+            "result": {
+              "epoch": "21b911dd903b4a0581ac4abe714ecb2f",
+              "children": [{"id":"sub-a","parentToolCallId":"call-1","profile":"worker","state":"starting","end":null,"seq":1,"lowSeq":1}],
+              "nextPage": null,
+              "childApprovals": true,
+              "notice": null
+            }
+          }
+        }
+      },
+      "exchange": "112",
+      "generation": "b-21"
+    }
   ],
   "expect": {"newEpoch":"21b911dd903b4a0581ac4abe714ecb2f","newChildWrites":0,"individualNativeWrites":0}
 },
@@ -8411,7 +8469,9 @@
   "id": "composed-load-stop-and-reuse",
   "area": "approvals",
   "given": {
-    "provisionalOperatorSocket": "tab-1",
+    "owner": "owner-1",
+    "ownerConnections": ["tab-1","tab-2"],
+    "turn": "active",
     "dispatchFenceProven": true,
     "browserCsrf": "valid",
     "posture": "default",
@@ -8522,6 +8582,35 @@
       "operation": "load"
     },
     {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-2",
+      "wire": {
+        "name": "message.stream",
+        "data": {
+          "type": "permission",
+          "conversation_id": "c-17",
+          "turn_id": "",
+          "msg_id": "studio-manual-24000000-0000-4000-8000-000000000001",
+          "data": {
+            "id": "studio-manual-24000000-0000-4000-8000-000000000001",
+            "call_id": "studio-manual-24000000-0000-4000-8000-000000000001",
+            "title": "Use the changed profile?",
+            "action": null,
+            "description": "quiet: user:agents/quiet.md (sha256:1111111111111111111111111111111111111111111111111111111111111111)\nCandidate: user:agents/quiet.md (sha256:2222222222222222222222222222222222222222222222222222222222222222)\nThe file revision changed outside the displayed profile fields.\nUse this version of the profile?",
+            "command_type": "read",
+            "options": [
+              {"label":"Use this profile once","value":"allow-once","params":null},
+              {"label":"Restore the original profile","value":"reject-once","params":null}
+            ]
+          },
+          "hidden": false,
+          "user_id": "owner-1"
+        }
+      },
+      "operation": "load"
+    },
+    {
       "from": "studio",
       "to": "host",
       "wire": {
@@ -8543,6 +8632,20 @@
           "_meta": {"aelix/manualApproval":{"nonce":"a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7"}}
         }
       }
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-1",
+      "wire": {"name":"confirmation.remove","data":{"user_id":"owner-1","conversation_id":"c-17","id":"studio-manual-24000000-0000-4000-8000-000000000001"}},
+      "operation": "load"
+    },
+    {
+      "from": "host",
+      "to": "studio",
+      "socket": "tab-2",
+      "wire": {"name":"confirmation.remove","data":{"user_id":"owner-1","conversation_id":"c-17","id":"studio-manual-24000000-0000-4000-8000-000000000001"}},
+      "operation": "load"
     },
     {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true}},"exchange":"http-1","generation":"b-21"},
     {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":120,"result":{"_meta":{"$fixture":"h2-full#/frames/7/wire/result/_meta"}}}},
@@ -8868,13 +8971,38 @@
     {
       "from": "native",
       "to": "acp",
-      "wire": {"type":"response","id":"n122","command":"aelix_control","success":true,"data":{"state":"stopped"}},
+      "wire": {"type":"response","id":"n122","command":"aelix_control","success":true,"data":{"state":"running"}},
       "exchange": "122",
       "worker": "worker-1",
       "generation": "b-21"
     },
-    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":122,"result":{"state":"stopped"}},"exchange":"122","generation":"b-21"},
-    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"state":"stopped"}}}},"exchange":"122","generation":"b-21"},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":122,"result":{"state":"running"}},"exchange":"122","generation":"b-21"},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"state":"running"}}}},"exchange":"122","generation":"b-21"},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {
+        "type": "aelix_child",
+        "event": "state",
+        "data": {
+          "id": "sub-b",
+          "seq": 10,
+          "epoch": "bb91de8c2a574845aefc7348cd6cf1ea",
+          "state": "stopped",
+          "profile": "worker",
+          "sessionId": "child-sub-b",
+          "jobId": "job-1",
+          "parentToolCallId": "call-1",
+          "background": true,
+          "wrappingUp": false,
+          "end": "stopped",
+          "outcome": "aborted",
+          "reason": "stopped by the session (stop, /new, /resume, /fork or quit)",
+          "note": null
+        }
+      },
+      "worker": "worker-1"
+    },
     {
       "from": "native",
       "to": "acp",
@@ -9052,10 +9180,70 @@
   "expect": {"manualChoices":1,"childSelections":["yes","no"],"voidNativeDialogs":["q-22"],"retiredClicks":0,"liveSocket":"tab-2"}
 },
 {
+  "id": "child-question-before-echo",
+  "area": "approvals",
+  "given": {
+    "operation": "load",
+    "turn": "idle",
+    "acknowledgedSockets": [],
+    "scope": {"conversationId":"c-17","sessionId":"s-42","bindingId":"b-21","worker":"worker-1"}
+  },
+  "frames": [
+    {"from":"host","to":"acp","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/2/wire"}},
+    {"from":"acp","to":"native","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/3/wire"},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/4/wire"},"worker":"worker-1"},
+    {"from":"acp","to":"native","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/5/wire"},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/6/wire"},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"type":"extension_ui_request","id":"q-25","method":"childApproval","title":"worker agent sub-a asks · background job job-1: Run shell command?","child":{"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":"job-1","background":true,"sessionId":"child-sub-a","parentToolCallId":"call-1","cwd":"/fixture"},"tool":{"callId":"t9","name":"bash","kind":"bash","args":{"command":"true"}},"choices":[{"id":"yes","label":"Yes","kind":"allow_once"},{"id":"yes_session","label":"Yes, for this agent","kind":"allow_always"},{"id":"no","label":"No","kind":"reject_once"}]},"worker":"worker-1","transition":"before-open-reply"},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":120,"result":{"_meta":{"$fixture":"h2-full#/frames/7/wire/result/_meta"}}}},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":"acp-q25","method":"session/request_permission","params":{"sessionId":"s-42","toolCall":{"toolCallId":"sub-a:t9","title":"bash","kind":"execute","status":"pending","rawInput":{"command":"true"},"_meta":{"parentToolCallId":"call-1","aelix/child":{"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":"job-1","background":true}}},"options":[{"optionId":"allow-once","name":"Allow once","kind":"allow_once"},{"optionId":"allow-always","name":"Allow for this agent","kind":"allow_always"},{"optionId":"reject-once","name":"Reject","kind":"reject_once"}]}},"transition":"held-until-open-reply"},
+    {"from":"studio","to":"host","socket":"tab-1","wire":{"name":"conversation.subscribeAcpExtensions","data":{"conversationId":"c-17","bindingId":"b-21"}}},
+    {"from":"host","to":"studio","socket":"tab-1","wire":{"name":"conversation.acpExtensionsSubscribed","data":{"conversationId":"c-17","bindingId":"b-21","relaySeq":0}}},
+    {"from":"studio","to":"host","wire":{"http":"GET","path":"/api/conversations/c-17/confirmations"},"exchange":"http-1","generation":"b-21"},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":[{"id":"p-25","call_id":"sub-a:t9","title":"bash","action":null,"description":"","command_type":"execute","options":[{"label":"Allow once","value":"allow-once","params":null},{"label":"Allow for this agent","value":"allow-always","params":null},{"label":"Reject","value":"reject-once","params":null}],"bindingId":"b-21","tool_call":{"tool_call_id":"sub-a:t9","title":"bash","kind":"execute","status":"pending","raw_input":{"command":"true"},"_meta":{"parentToolCallId":"call-1","aelix/child":{"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":"job-1","background":true}}}}]}},"exchange":"http-1","generation":"b-21"},
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/confirmations/sub-a%3At9/confirm","body":{"msg_id":"p-25","data":"allow-once"}},
+      "exchange": "http-2",
+      "generation": "b-21"
+    },
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":"acp-q25","result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}},
+    {"from":"acp","to":"native","wire":{"type":"extension_ui_response","id":"q-25","value":"yes"},"worker":"worker-1"},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true}},"exchange":"http-2","generation":"b-21"},
+    {"from":"host","to":"studio","socket":"tab-1","wire":{"name":"confirmation.remove","data":{"conversation_id":"c-17","bindingId":"b-21","id":"p-25"}}}
+  ],
+  "expect": {"untaggedBeforeEcho":0,"liveDeliveries":0,"firstPresentation":"confirmations GET after ACK","nativeSelections":["yes"]}
+},
+{
+  "id": "untagged-permission-before-echo",
+  "area": "negative",
+  "given": {
+    "operation": "load",
+    "peer": "nonconforming: forwards an untagged permission before its open reply",
+    "acknowledgedSockets": [],
+    "scope": {"conversationId":"c-17","sessionId":"s-42","bindingId":"b-21","worker":"worker-1"}
+  },
+  "frames": [
+    {"from":"host","to":"acp","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/2/wire"}},
+    {"from":"acp","to":"native","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/3/wire"},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/4/wire"},"worker":"worker-1"},
+    {"from":"acp","to":"native","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/5/wire"},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"$fixture":"composed-load-stop-and-reuse#/frames/6/wire"},"worker":"worker-1"},
+    {"from":"native","to":"acp","wire":{"type":"extension_ui_request","id":"q-26","method":"childApproval","title":"worker agent sub-a asks · background job job-1: Run shell command?","child":{"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":"job-1","background":true,"sessionId":"child-sub-a","parentToolCallId":"call-1","cwd":"/fixture"},"tool":{"callId":"t9","name":"bash","kind":"bash","args":{"command":"true"}},"choices":[{"id":"yes","label":"Yes","kind":"allow_once"},{"id":"yes_session","label":"Yes, for this agent","kind":"allow_always"},{"id":"no","label":"No","kind":"reject_once"}]},"worker":"worker-1"},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":"acp-q26","method":"session/request_permission","params":{"sessionId":"s-42","toolCall":{"toolCallId":"sub-a:t9","title":"bash","kind":"execute","status":"pending","rawInput":{"command":"true"},"_meta":{"parentToolCallId":"call-1","aelix/child":{"id":"sub-a","epoch":"bb91de8c2a574845aefc7348cd6cf1ea","profile":"worker","jobId":"job-1","background":true}}},"options":[{"optionId":"allow-once","name":"Allow once","kind":"allow_once"},{"optionId":"allow-always","name":"Allow for this agent","kind":"allow_always"},{"optionId":"reject-once","name":"Reject","kind":"reject_once"}]}},"transition":"before-open-reply"},
+    {"from":"host","to":"acp","wire":{"jsonrpc":"2.0","id":"acp-q26","result":{"outcome":{"outcome":"cancelled"}}}},
+    {"from":"acp","to":"native","wire":{"type":"extension_ui_response","id":"q-26","cancelled":true},"worker":"worker-1"},
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":120,"result":{"_meta":{"$fixture":"h2-full#/frames/7/wire/result/_meta"}}}}
+  ],
+  "expect": {"socketDeliveries":0,"pendingInstances":0,"nativeSelections":0}
+},
+{
   "id": "owner-private-file-and-error",
   "area": "approvals",
   "given": {
     "authorizedSocket": "tab-1",
+    "turn": "active",
     "otherSockets": ["tab-2","other-owner"],
     "fencedMethods": ["children/steer"],
     "secretSentinel": "S3_SYNTHETIC_SECRET",
@@ -9285,7 +9473,12 @@
 {
   "id": "native-wake-busy",
   "area": "notices",
-  "given": {"observedWake":"019aa111-0000-7000-8000-000000000040","scope":{"conversationId":"c-17","sessionId":"s-42","bindingId":"b-21","worker":"worker-1"}},
+  "given": {
+    "observedWake": "019aa111-0000-7000-8000-000000000040",
+    "acpTurnLock": "free",
+    "nativeGate": "IDLE_ONLY",
+    "scope": {"conversationId":"c-17","sessionId":"s-42","bindingId":"b-21","worker":"worker-1"}
+  },
   "frames": [
     {
       "from": "studio",
@@ -9321,13 +9514,7 @@
     {
       "from": "native",
       "to": "acp",
-      "wire": {
-        "type": "response",
-        "id": "n130",
-        "command": "aelix_control",
-        "success": true,
-        "data": {"started":false,"placed":0,"placedInTurn":0,"remaining":1,"reason":"busy"}
-      },
+      "wire": {"type":"response","id":"n130","command":"aelix_control","success":false,"error":"Runtime mutations require an idle session"},
       "exchange": "130",
       "worker": "worker-1",
       "generation": "b-21"
@@ -9335,17 +9522,14 @@
     {
       "from": "acp",
       "to": "host",
-      "wire": {"jsonrpc":"2.0","id":130,"result":{"started":false,"placed":0,"placedInTurn":0,"remaining":1,"reason":"busy","stopReason":"end_turn"}},
+      "wire": {"jsonrpc":"2.0","id":130,"error":{"code":-33100,"message":"Delivery unknown"}},
       "exchange": "130",
       "generation": "b-21"
     },
     {
       "from": "host",
       "to": "studio",
-      "wire": {
-        "status": 200,
-        "body": {"success":true,"data":{"result":{"started":false,"placed":0,"placedInTurn":0,"remaining":1,"reason":"busy","stopReason":"end_turn"}}}
-      },
+      "wire": {"status":502,"body":{"success":false,"error":"ACP extension outcome is unknown","code":"EXT_OUTCOME_UNKNOWN","details":{"retryable":false}}},
       "exchange": "130",
       "generation": "b-21"
     },
@@ -9395,9 +9579,61 @@
       },
       "exchange": "150",
       "generation": "b-21"
-    }
+    },
+    {
+      "from": "studio",
+      "to": "host",
+      "wire": {"http":"POST","path":"/api/conversations/c-17/acp-extensions","body":{"bindingId":"b-21","method":"_aelix/session/requests/lookup","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}},
+      "exchange": "170",
+      "generation": "b-21"
+    },
+    {
+      "from": "host",
+      "to": "acp",
+      "wire": {"jsonrpc":"2.0","id":170,"method":"_aelix/session/requests/lookup","params":{"sessionId":"s-42","bindingId":"b-21","payload":{"requestId":"019aa111-0000-7000-8000-000000000040"}}},
+      "exchange": "170",
+      "generation": "b-21"
+    },
+    {"from":"acp","to":"host","wire":{"jsonrpc":"2.0","id":170,"result":{"status":"unknown"}},"exchange":"170","generation":"b-21"},
+    {"from":"host","to":"studio","wire":{"status":200,"body":{"success":true,"data":{"result":{"status":"unknown"}}}},"exchange":"170","generation":"b-21"}
   ],
-  "expect": {"nativeNoticeCalls":1,"immediateWakes":0,"retiredWake":"019aa111-0000-7000-8000-000000000040"}
+  "expect": {"nativeNoticeCalls":1,"immediateWakes":0,"retiredWake":"019aa111-0000-7000-8000-000000000040","lookup":"unknown"}
+},
+{
+  "id": "native-wake-classic-running",
+  "area": "notices",
+  "given": {
+    "observedWake": "019aa111-0000-7000-8000-000000000040",
+    "acpTurnLock": "free",
+    "nativeGate": "CLASSIC_RUNNING",
+    "scope": {"conversationId":"c-17","sessionId":"s-42","bindingId":"b-21","worker":"worker-1"}
+  },
+  "frames": [
+    {"from":"studio","to":"host","wire":{"$fixture":"native-wake-busy#/frames/0/wire"},"exchange":"130","generation":"b-21"},
+    {"from":"host","to":"acp","wire":{"$fixture":"native-wake-busy#/frames/1/wire"},"exchange":"130","generation":"b-21"},
+    {"from":"acp","to":"native","wire":{"$fixture":"native-wake-busy#/frames/2/wire"},"exchange":"130","worker":"worker-1","generation":"b-21"},
+    {
+      "from": "native",
+      "to": "acp",
+      "wire": {"type":"response","id":"n130","command":"aelix_control","success":false,"error":"A classic RPC command is still running; retry when it has answered"},
+      "exchange": "130",
+      "worker": "worker-1",
+      "generation": "b-21"
+    },
+    {"from":"acp","to":"host","wire":{"$fixture":"native-wake-busy#/frames/4/wire"},"exchange":"130","generation":"b-21"},
+    {"from":"host","to":"studio","wire":{"$fixture":"native-wake-busy#/frames/5/wire"},"exchange":"130","generation":"b-21"},
+    {"from":"studio","to":"host","wire":{"$fixture":"native-wake-busy#/frames/6/wire"},"exchange":"150","generation":"b-21"},
+    {"from":"host","to":"acp","wire":{"$fixture":"native-wake-busy#/frames/7/wire"},"exchange":"150","generation":"b-21"},
+    {"from":"acp","to":"native","wire":{"$fixture":"native-wake-busy#/frames/8/wire"},"exchange":"150","worker":"worker-1","generation":"b-21"},
+    {"from":"native","to":"acp","wire":{"$fixture":"native-wake-busy#/frames/9/wire"},"exchange":"150","worker":"worker-1","generation":"b-21"},
+    {"from":"acp","to":"host","wire":{"$fixture":"native-wake-busy#/frames/10/wire"},"exchange":"150","generation":"b-21"},
+    {"from":"host","to":"studio","wire":{"$fixture":"native-wake-busy#/frames/11/wire"},"exchange":"150","generation":"b-21"},
+    {"from":"studio","to":"host","wire":{"$fixture":"native-wake-busy#/frames/12/wire"},"exchange":"170","generation":"b-21"},
+    {"from":"host","to":"acp","wire":{"$fixture":"native-wake-busy#/frames/13/wire"},"exchange":"170","generation":"b-21"},
+    {"from":"acp","to":"host","wire":{"$fixture":"native-wake-busy#/frames/14/wire"},"exchange":"170","generation":"b-21"},
+    {"from":"host","to":"studio","wire":{"$fixture":"native-wake-busy#/frames/15/wire"},"exchange":"170","generation":"b-21"}
+  ],
+  "expect": {"nativeNoticeCalls":1,"immediateWakes":0,"retiredWake":"019aa111-0000-7000-8000-000000000040","lookup":"unknown"}
 },
 {
   "id": "native-wake-held",
@@ -10382,7 +10618,7 @@
     {
       "from": "native",
       "to": "acp",
-      "wire": {"type":"response","id":"n152","command":"aelix_control","success":true,"data":{"$fixture":"new-worker-saved-history#/frames/13/wire/data"}},
+      "wire": {"type":"response","id":"n152","command":"aelix_control","success":true,"data":{"$fixture":"reload-reuses-child-before-dispatch#/frames/8/wire/data"}},
       "exchange": "152",
       "worker": "worker-1",
       "generation": "b-21"
@@ -10390,11 +10626,11 @@
     {
       "from": "acp",
       "to": "host",
-      "wire": {"jsonrpc":"2.0","id":152,"result":{"$fixture":"new-worker-saved-history#/frames/14/wire/result"}},
+      "wire": {"jsonrpc":"2.0","id":152,"result":{"$fixture":"reload-reuses-child-before-dispatch#/frames/9/wire/result"}},
       "exchange": "152",
       "generation": "b-21"
     },
-    {"from":"host","to":"studio","wire":{"$fixture":"new-worker-saved-history#/frames/15/wire"},"exchange":"152","generation":"b-21"},
+    {"from":"host","to":"studio","wire":{"$fixture":"reload-reuses-child-before-dispatch#/frames/10/wire"},"exchange":"152","generation":"b-21"},
     {
       "from": "studio",
       "to": "host",
@@ -11068,7 +11304,7 @@
       "wire": {
         "jsonrpc": "2.0",
         "method": "_aelix/session/fixture/changed",
-        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"value":{"$utf8Fill":{"unit":"별","count":87337,"asciiTail":"x"}}}}
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"value":{"$utf8Fill":{"unit":"별","count":87333,"asciiTail":"xx"}}}}
       }
     },
     {
@@ -11082,12 +11318,12 @@
           "bindingId": "b-21",
           "relaySeq": 1,
           "method": "_aelix/session/fixture/changed",
-          "payload": {"value":{"$utf8Fill":{"unit":"별","count":87337,"asciiTail":"x"}}}
+          "payload": {"value":{"$utf8Fill":{"unit":"별","count":87333,"asciiTail":"xx"}}}
         }
       }
     }
   ],
-  "expect": {"serializedBytes":262143,"extensionFrames":1,"resyncErrors":0}
+  "expect": {"lineBytes":262143,"extensionFrames":1,"resyncErrors":0}
 },
 {
   "id": "frame-bytes-262144",
@@ -11106,7 +11342,7 @@
       "wire": {
         "jsonrpc": "2.0",
         "method": "_aelix/session/fixture/changed",
-        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"value":{"$utf8Fill":{"unit":"별","count":87337,"asciiTail":"xx"}}}}
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"value":{"$utf8Fill":{"unit":"별","count":87334,"asciiTail":""}}}}
       }
     },
     {
@@ -11120,12 +11356,12 @@
           "bindingId": "b-21",
           "relaySeq": 1,
           "method": "_aelix/session/fixture/changed",
-          "payload": {"value":{"$utf8Fill":{"unit":"별","count":87337,"asciiTail":"xx"}}}
+          "payload": {"value":{"$utf8Fill":{"unit":"별","count":87334,"asciiTail":""}}}
         }
       }
     }
   ],
-  "expect": {"serializedBytes":262144,"extensionFrames":1,"resyncErrors":0}
+  "expect": {"lineBytes":262144,"extensionFrames":1,"resyncErrors":0}
 },
 {
   "id": "frame-bytes-262145",
@@ -11144,7 +11380,7 @@
       "wire": {
         "jsonrpc": "2.0",
         "method": "_aelix/session/fixture/changed",
-        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"value":{"$utf8Fill":{"unit":"별","count":87338,"asciiTail":""}}}}
+        "params": {"sessionId":"s-42","bindingId":"b-21","payload":{"value":{"$utf8Fill":{"unit":"별","count":87334,"asciiTail":"x"}}}}
       }
     },
     {
@@ -11154,7 +11390,7 @@
       "wire": {"name":"conversation.acpExtensionError","data":{"conversationId":"c-17","bindingId":"b-21","code":"EXT_RESYNC_REQUIRED"}}
     }
   ],
-  "expect": {"serializedBytes":262145,"extensionFrames":0,"resyncErrors":1}
+  "expect": {"lineBytes":262145,"extensionFrames":0,"resyncErrors":1}
 },
 {
   "id": "logout-after-enqueue",
