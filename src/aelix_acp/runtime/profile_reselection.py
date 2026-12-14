@@ -209,7 +209,7 @@ async def approve(operation, before, after):
     old, new = consent_integrity(before), consent_integrity(after)
     if old is None or new is None:
         # A native field that ACP does not project, or a record without
-        # digests whose values were redacted or truncated.
+        # digests whose values may not be exact.
         return manual_approval.UNDISPLAYABLE
     mode = card_mode(operation)
     params = {

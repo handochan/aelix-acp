@@ -451,8 +451,10 @@ commit admission, and binding publication.
 Host shows a card's title, `rawInput.description` and choices. Neither card
 carries free text from a profile or a request. The description holds only
 lines that ACP writes, and the enumerated `rawInput.consent` object holds the
-same values. The profile card shows the profile's name, which D16 validates,
-and the first-file card lists the request's public selection keys.
+same values. The profile card shows the profile's name, which D16 validates.
+The first-file card lists the request's public selection keys, with each
+control, format, line separator and paragraph separator character escaped as
+`\uXXXX`.
 
 | Purpose | `rawInput.consent` |
 |---|---|
@@ -466,17 +468,22 @@ digest covers the whole prompt. ACP compares the groups through the
 `integrity` digests. An edit anywhere in the prompt or description, of any length,
 therefore gets a card that reports the group as changed with both character
 counts. ACP compares a saved record without digests through its own values,
-and only when none of them was redacted, truncated or emptied.
+and only when none of them was redacted, truncated or emptied. A value at a
+display cut length counts as truncated: 1,024 characters for the description
+and 512 for other text.
 
 ACP sends no card when these fields cannot describe the change. That happens
 when native returns a profile field that the preview does not project, or when
-a saved record without digests was redacted, truncated or emptied. A card
-frame over 64 KiB is not sent either. Profile drift on load then returns
+a saved record without digests may not hold exact values. A card frame over
+64 KiB is not sent either, nor is a card for a preview over 24 KiB or with a
+list of more than 128 entries. Profile drift on load then returns
 `reason:"unanswered"` with `detail:"undisplayable-change"`. A live
 `profiles/use` returns `consent-required` with `cause:"unanswered"` and the
 same `detail`. Both keep the D16 recovery. A first-file `selections/set` whose
 card frame is too large returns the same `consent-required` refusal with
-`written:[]`. Studio's current parser accepts these refusals. When no group
+`written:[]`. A live pick of a preview over the bound returns
+`profile-refused` with the same `detail`. Studio's current parser accepts
+these refusals. When no group
 changed, for example after a formatting edit, the card says that only the file
 changed.
 
@@ -492,7 +499,7 @@ credential forms reaches a card.
 differences, recovery, and native effects. The negotiation, card and reply
 wire fragments are in `tests/fixtures/acp-manual-approval-v1.json`. They
 include the echoed nonce, the consent and description of the D16 example
-card, and the three `undisplayable-change` refusals. Synchronizing the shared
+card, and the four `undisplayable-change` refusals. Synchronizing the shared
 D16 fixture in Studio requires updating its renderer and web-host copies and
 the web-host checksum assertion together. Two Studio items go with that
 follow-up. One is a label for `detail:"undisplayable-change"`, which Studio

@@ -560,7 +560,7 @@ class StudioResources:
             if candidate is UNAVAILABLE:
                 return refusal("unsupported")
             if candidate is TOO_LARGE:
-                return refusal("profile-refused")
+                return refusal("profile-refused", detail=manual_approval.UNDISPLAYABLE)
             if candidate is None:
                 return refusal("profile-unavailable", name=requested["name"])
             if candidate["ref"] != requested:
@@ -687,7 +687,7 @@ class StudioResources:
             if candidate is UNAVAILABLE:
                 raise reselection.load_error("guard-unavailable", ref)
             if candidate is TOO_LARGE:
-                raise reselection.load_error("unanswered", ref)
+                raise reselection.load_error(manual_approval.UNDISPLAYABLE, ref)
             if candidate is None:
                 return False
             if candidate["ref"] != ref:

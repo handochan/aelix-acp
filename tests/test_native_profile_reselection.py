@@ -72,7 +72,7 @@ class NativeProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
             return stored
 
     def calls(self):
-        return [json.loads(line) for line in (self.root / "native-calls.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in (self.root / "native-calls.jsonl").read_text(encoding="utf-8").splitlines()]
 
     async def test_native_catalog_legacy_manage_and_interim_explicit_selection(self):
         shown = await self.relay("profiles-show")

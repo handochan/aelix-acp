@@ -19,7 +19,7 @@ from aelix_acp.wire.transport import encode_frame
 from test_studio_resources import CASES
 
 PREFIX = session_relay.METHOD_PREFIX + "selections/"
-MANUAL_VECTORS = json.loads((Path(__file__).parent / "fixtures/acp-manual-approval-v1.json").read_text())
+MANUAL_VECTORS = json.loads((Path(__file__).parent / "fixtures/acp-manual-approval-v1.json").read_text(encoding="utf-8"))
 
 LIST_CASES = {
     "tool": ("selections-list-tool-first", "selections-list-tool-next"),
@@ -1321,3 +1321,24 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.session.studio_resources.uncertain)
         self.assertFalse(any(call.get("method") == "tools/set_active" for call in self.calls))
         self.assertEqual(self.session.active_tools, [])
+
+
+class CreationCardTextTests(unittest.TestCase):
+    def test_first_file_card_escapes_characters_that_could_imitate_a_line(self):
+        """Fails on cb7bdc18, which printed these characters raw."""
+        import unicodedata
+        key = "review Permission mode: Yolo (unchanged). \x85‮\x7f\U000e0041"
+        operation = SimpleNamespace(session=SimpleNamespace(controls=SimpleNamespace(permission_mode="default")),
+                                    changes=[{"key": key, "on": True}, {"key": "plain", "on": False}], kind="skill")
+        consent, description = studio_selections.creation_consent(operation)
+        self.assertEqual((consent["turnOn"], consent["turnOff"]), ([key], ["plain"]))
+        lines = description.split("\n")
+        self.assertEqual(lines, description.splitlines())
+        self.assertEqual(len(lines), 3)
+        hidden = {"Cc", "Cf", "Zl", "Zp"}
+        self.assertFalse([c for c in "".join(lines) if unicodedata.category(c) in hidden])
+        prefix, suffix = "Selections (skill): turn on ", "; turn off [\"plain\"]."
+        self.assertTrue(lines[2].startswith(prefix) and lines[2].endswith(suffix), lines[2])
+        self.assertEqual(json.loads(lines[2][len(prefix):-len(suffix)]), [key])
+        self.assertIn("\\u2028", lines[2])
+        self.assertIn("\\udb40\\udc41", lines[2])

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 from threading import Thread
+import unicodedata
 
 from .profile_refs import file_stamp
 from . import manual_approval, profile_reselection
@@ -120,6 +121,24 @@ def file_label(kind):
     return ".aelix/" + ("mcp.json" if kind == "mcp" else "settings.json")
 
 
+# Characters that could end, break or reorder a card line.
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+def escaped(character):
+    code = ord(character)
+    if code > 0xFFFF:  # As a JSON surrogate pair.
+        code -= 0x10000
+        return f"\\u{0xD800 + (code >> 10):04x}\\u{0xDC00 + (code & 0x3FF):04x}"
+    return f"\\u{code:04x}"
+
+
+def shown_keys(keys):
+    """The keys as JSON for a card line, with each hidden character escaped."""
+    text = json.dumps(keys, ensure_ascii=False)
+    return "".join(escaped(c) if unicodedata.category(c) in HIDDEN_CATEGORIES else c for c in text)
+
+
 def creation_consent(operation):
     """The first-file card's fixed consent fields, and the description that shows them."""
     mode = operation.session.controls.permission_mode
@@ -129,8 +148,7 @@ def creation_consent(operation):
     summary = {**manual_approval.permission_consent(mode), "projectFile": file_label(operation.kind),
                "creates": True, "kind": operation.kind, "turnOn": turn_on, "turnOff": turn_off}
     lines = [CREATE_TITLE, manual_approval.permission_line(mode),
-             f"Selections ({operation.kind}): turn on {json.dumps(turn_on, ensure_ascii=False)}; "
-             f"turn off {json.dumps(turn_off, ensure_ascii=False)}."]
+             f"Selections ({operation.kind}): turn on {shown_keys(turn_on)}; turn off {shown_keys(turn_off)}."]
     return summary, "\n".join(lines)
 
 

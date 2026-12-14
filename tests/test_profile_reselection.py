@@ -20,7 +20,7 @@ from test_session_relay import initialize_offer, META
 from test_studio_resources import CASES, QUIET
 
 MANUAL = "aelix/manualApproval"
-MANUAL_VECTORS = json.loads((Path(__file__).parent / "fixtures/acp-manual-approval-v1.json").read_text())
+MANUAL_VECTORS = json.loads((Path(__file__).parent / "fixtures/acp-manual-approval-v1.json").read_text(encoding="utf-8"))
 LIVE_OPERATION = "74ce19ba-f1bb-4113-86bd-53fee441d007"
 MANUAL_APPROVAL_ENV = "AELIX_ACP_STUDIO_MANUAL_PROFILE_APPROVAL"
 # One row per path or credential form. Each carries the only text, ending in
@@ -140,6 +140,8 @@ def read_profile():
     profile = native_profile(raw.decode(), path, scope)
     if Path("extra-field").exists():
         profile["mcp_servers"] = ["fixture"]  # A field ACP's preview does not display.
+    if Path("many-tools").exists():
+        profile["tools"] = [f"tool-{index}" for index in range(129)]  # Over the preview's list bound.
     return {"name": "quiet", "scope": scope, "revision": "sha256:" + revision}, profile
 
 def log(name, data):
@@ -332,7 +334,7 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         return await self.client.request("session/load", {**self.open_params("b-22"), "sessionId": self.session})
 
     def calls(self, name):
-        return [data for method, data in map(json.loads, (self.root / "worker.jsonl").read_text().splitlines())
+        return [data for method, data in map(json.loads, (self.root / "worker.jsonl").read_text(encoding="utf-8").splitlines())
                 if method == name]
 
     def permission(self, candidate, *, operation="load", binding="b-22"):
@@ -561,6 +563,37 @@ class ProfileReselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.cards(), [])
         self.assertEqual(self.preferences(), self.original)
         self.assertEqual(self.calls("agents/use"), [])
+
+    async def test_record_without_digests_at_a_display_cut_gets_no_card(self):
+        """Fails on cb7bdc18, which compared a description that may have been cut at 1,024 characters."""
+        description = "Review " + "x" * 1017
+        self.client.permission = "allow-once"
+        self.record_as_acp(self.user, "user", self.write_text_profile(self.user, "user", "Review only.",
+                                                                       description=description))
+        saved = self.preferences()["agentPreview"]
+        self.assertEqual(len(saved["description"]), 1024)
+        del saved["integrity"]  # As saved before this PR.
+        self.original = self.preferences({"agentPreview": saved})
+        self.write_text_profile(self.user, "user", "Review only.", description=description, tools="[read]")
+        with self.assertRaises(RuntimeError) as failure:
+            await self.load()
+        self.assertEqual(json.loads(str(failure.exception)), self.undisplayable())
+        self.assertEqual(self.cards(), [])
+        self.assertEqual(self.preferences(), self.original)
+        self.assertEqual(self.calls("agents/use"), [])
+
+    async def test_preview_over_the_display_bound_gets_no_card(self):
+        """Fails on cb7bdc18, which refused these without the detail."""
+        await self.load()
+        (self.root / "many-tools").touch()
+        try:
+            self.assertEqual(await self.use(self.old_ref, 1), MANUAL_VECTORS["undisplayablePick"])
+            with self.assertRaises(RuntimeError) as failure:
+                await self.client.request("session/load", {**self.open_params("b-23"), "sessionId": self.session})
+        finally:
+            (self.root / "many-tools").unlink()
+        self.assertEqual(json.loads(str(failure.exception)), self.undisplayable())
+        self.assertEqual(self.cards(), [])
 
     async def test_redacted_or_legacy_record_cannot_show_a_change(self):
         """A record without digests whose text was redacted cannot be compared, so no card is shown."""

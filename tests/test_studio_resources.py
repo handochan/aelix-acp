@@ -453,7 +453,7 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
     def test_card_consent_vector_and_groups_cover_every_displayed_field(self):
         from aelix_acp.runtime import profile_reselection
         from aelix_acp.runtime.profile_refs import CONSENT_GROUPS, consent_integrity
-        vectors = json.loads(FIXTURE.with_name("acp-manual-approval-v1.json").read_text())
+        vectors = json.loads(FIXTURE.with_name("acp-manual-approval-v1.json").read_text(encoding="utf-8"))
         before, after = safe_preview(QUIET), safe_preview(PROJECT)
         old, new = consent_integrity(before), consent_integrity(after)
         self.assertEqual(profile_reselection.consent(before, after, old, new, "default"), vectors["profileCardConsent"])
@@ -500,9 +500,28 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(consent_integrity({k: v for k, v in candidate.items() if k != "integrity"}))
         for legacy in ({**QUIET, "tools": ["[redacted path]"]}, {**QUIET, "skills": ["[redacted credential]"]},
                        {**QUIET, "policy": {**QUIET["policy"], "agents": ["[redacted path]"]}},
-                       {**QUIET, "promptTruncated": True}, {**QUIET, "promptPreview": ""}, {**QUIET, "description": ""}):
+                       {**QUIET, "promptTruncated": True}, {**QUIET, "promptPreview": ""}, {**QUIET, "description": ""},
+                       # Values at a display cut length may have lost their end.
+                       {**QUIET, "description": "d" * 1024}, {**QUIET, "promptPreview": "p" * 512},
+                       {**QUIET, "tools": ["t" * 512]}, {**QUIET, "policy": {**QUIET["policy"], "thinking": "h" * 512}}):
             with self.subTest(legacy=legacy):
                 self.assertIsNone(consent_integrity(safe_preview(legacy, stored=True)))
+
+    async def test_skill_and_extension_digests_use_native_paths(self):
+        """Fails on cb7bdc18, which digested the display labels."""
+        native = {
+            "body": "Review only.", "file_path": str(self.root / "quiet.md"), "description": "Review only",
+            "system_prompt": QUIET["promptMode"], "provider": None, "model": None, "skills": [], "tools": [],
+            "approval_mode": "inherit", **{field: QUIET["policy"][name] for name, field in POLICY_FIELDS.items()},
+        }
+        for field, group in (("skills", "skills"), ("extensions", "extensions")):
+            # A format character shows as a space, so both directories have the same label.
+            first, second = (preview({**native, field: [str(self.root / folder / "SKILL.md")]}, QUIET["ref"], QUIET["source"])
+                             for folder in ("a b", "a\u200bb"))
+            with self.subTest(field=field):
+                shown = (lambda item: item["skills"] if field == "skills" else item["policy"]["extensions"])
+                self.assertEqual(shown(first), shown(second))
+                self.assertNotEqual(first["integrity"][group], second["integrity"][group])
 
     async def test_large_catalog_limit_one_uses_one_native_discovery_pass(self):
         del self.resources.inspect

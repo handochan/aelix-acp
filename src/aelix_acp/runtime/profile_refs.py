@@ -38,6 +38,9 @@ TEXT_LENGTHS = {"prompt": "promptPreview", "description": "description"}
 
 
 MAX_PREVIEW_BYTES = 24 * 1024
+# Display cuts. A saved value at a cut length may have lost its end.
+DESCRIPTION_CHARS = 1024
+PREVIEW_CHARS = 512
 MAX_REDACTION_INPUT = 16384
 # Absolute paths can contain spaces and quote characters. In free text,
 # redact through the line unless a double quote gives an unambiguous end.
@@ -169,7 +172,7 @@ def redact(value, *, stored=False):
 def catalog_description(value, *, stored=False):
     if not isinstance(value, str):
         raise ValueError("Invalid profile description")
-    return display_text(redact(value, stored=stored))[:1024]
+    return display_text(redact(value, stored=stored))[:DESCRIPTION_CHARS]
 
 
 def display_text(value, *, multiline=False):
@@ -185,10 +188,11 @@ def field_value(preview, field):
     return preview["policy"][field] if field in POLICY_FIELDS else preview[field]
 
 
-def redacted(value):
+def inexact(value, limit):
+    """Whether a saved display value may differ from native's: redacted, or possibly cut at `limit`."""
     if isinstance(value, list):
-        return any(redacted(item) for item in value)
-    return isinstance(value, str) and MARKER.search(value) is not None
+        return any(inexact(item, limit) for item in value)
+    return isinstance(value, str) and (MARKER.search(value) is not None or len(value) >= limit)
 
 
 def projection_integrity(value):
@@ -219,8 +223,9 @@ def consent_integrity(preview):
     """The preview's consent digests and text lengths, or None if they cannot be established.
 
     A saved record without digests stands for its own values only when
-    nothing in it was redacted, truncated or emptied. Native requires a
-    non-empty prompt and description, so an empty display lost its text.
+    nothing in it was redacted, truncated, emptied or long enough to have
+    been cut. Native requires a non-empty prompt and description, so an
+    empty display lost its text.
     """
     integrity = preview.get("integrity")
     if valid_integrity(integrity):
@@ -228,7 +233,8 @@ def consent_integrity(preview):
     values = {field: field_value(preview, field) for fields in CONSENT_GROUPS.values() for field in fields}
     if (preview.get("safeForConsent", True) is not True or preview["promptTruncated"]
             or not values["promptPreview"] or not values["description"]
-            or any(redacted(value) for value in values.values())):
+            or any(inexact(value, DESCRIPTION_CHARS if field == "description" else PREVIEW_CHARS)
+                   for field, value in values.items())):
         return None
     return projection_integrity(values.__getitem__)
 
@@ -337,19 +343,21 @@ def preview(native, ref, source):
     policy["extensions"] = path_labels(policy["extensions"], native["file_path"])
     result = {
         "ref": ref, "source": source, "description": catalog_description(native["description"]),
-        "promptMode": native["system_prompt"], "promptPreview": prompt[:512],
-        "promptTruncated": len(raw_prompt) > 512 or len(prompt) > 512, "provider": native["provider"],
+        "promptMode": native["system_prompt"], "promptPreview": prompt[:PREVIEW_CHARS],
+        "promptTruncated": len(raw_prompt) > PREVIEW_CHARS or len(prompt) > PREVIEW_CHARS, "provider": native["provider"],
         "model": native["model"], "tools": native["tools"],
         "skills": path_labels(native["skills"], native["file_path"]),
         "approvalMode": native["approval_mode"], "policy": policy,
     }
     if result["promptTruncated"]:
-        result["omittedPromptDigest"] = hashlib.sha256(raw_prompt[512:].encode("utf-8")).hexdigest()
+        result["omittedPromptDigest"] = hashlib.sha256(raw_prompt[PREVIEW_CHARS:].encode("utf-8")).hexdigest()
     if not valid_preview(result, ref):
         raise ValueError("Invalid native profile preview")
     if NATIVE_FIELDS.issuperset(native):
-        # The digests cover native's values exactly as agents/show returned them.
-        projection = {**result, **policy, "promptPreview": raw_prompt, "description": native["description"]}
+        # The digests cover native's values exactly as agents/show returned them,
+        # including skill and extension paths rather than their display labels.
+        projection = {**result, **policy, "promptPreview": raw_prompt, "description": native["description"],
+                      "skills": native["skills"], "extensions": native["extensions"]}
         result["integrity"] = projection_integrity(projection.__getitem__)
     else:
         # A card cannot describe a native field that the preview does not project.
@@ -378,7 +386,7 @@ def valid_preview(value, ref):
         return (
             source == label and optional_text(value["description"]) and isinstance(value["description"], str)
             and value["promptMode"] in ("append", "replace")
-            and isinstance(value["promptPreview"], str) and len(value["promptPreview"]) <= 512
+            and isinstance(value["promptPreview"], str) and len(value["promptPreview"]) <= PREVIEW_CHARS
             and display_text(value["promptPreview"], multiline=True) == value["promptPreview"]
             and type(value["promptTruncated"]) is bool
             and (digest is None or (value["promptTruncated"] and isinstance(digest, str)
@@ -422,7 +430,7 @@ def safe_preview(value, *, stored=False):
                 raise DisplayTooLarge()
             return [authority(entry) for entry in item]
         if isinstance(item, str):
-            filtered = redact(item, stored=stored)[:512]
+            filtered = redact(item, stored=stored)[:PREVIEW_CHARS]
             safe = safe and filtered == item
             return filtered
         return item
@@ -433,7 +441,7 @@ def safe_preview(value, *, stored=False):
         result["policy"][field] = authority(item)
     result["description"] = catalog_description(result["description"], stored=stored)
     old_prompt = result["promptPreview"]
-    result["promptPreview"] = display_text(redact(old_prompt, stored=stored), multiline=True)[:512]
+    result["promptPreview"] = display_text(redact(old_prompt, stored=stored), multiline=True)[:PREVIEW_CHARS]
     if old_prompt and not result["promptPreview"]:
         safe = False
     if not safe:
