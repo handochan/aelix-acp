@@ -8519,6 +8519,35 @@
         "method": "session/request_permission",
         "params": {
           "sessionId": "s-42",
+          "toolCall": {
+            "toolCallId": "profile-change-11111111111111111111111111111111",
+            "title": "Use the changed profile?",
+            "kind": "read",
+            "status": "pending",
+            "rawInput": {
+              "description": "Profile: \"quiet\"\nRevision: sha256:1db1f5963ef9139b31457b3d0d9ca7cf56ccda47688c029724745b86195f0c2a → sha256:53756f46a1de84b564fe8b4a0e9c7e00c78c5d73ffe60775264324363aeb73d7\nScope: user → project.\nPermission mode: Ask (unchanged). Writes need approval: yes (unchanged).\nDelegation approval mode: inherit (unchanged).\nChanged: tools. Unchanged: skills, extensions, delegation, model, prompt, description.\nUse this version of the profile?",
+              "recorded": {"name":"quiet","scope":"user","revision":"sha256:1db1f5963ef9139b31457b3d0d9ca7cf56ccda47688c029724745b86195f0c2a"},
+              "candidate": {"name":"quiet","scope":"project","revision":"sha256:53756f46a1de84b564fe8b4a0e9c7e00c78c5d73ffe60775264324363aeb73d7"},
+              "consent": {
+                "permissionMode": {"before":"default","after":"default"},
+                "writesNeedApproval": {"before":true,"after":true},
+                "approvalMode": {"before":"inherit","after":"inherit"},
+                "scope": {"before":"user","after":"project"},
+                "tools": "changed",
+                "skills": "unchanged",
+                "extensions": "unchanged",
+                "delegation": "unchanged",
+                "model": "unchanged",
+                "prompt": "unchanged",
+                "description": "unchanged",
+                "characters": {"prompt":{"before":12,"after":12},"description":{"before":11,"after":11}}
+              }
+            }
+          },
+          "options": [
+            {"optionId":"allow-once","name":"Use this profile once","kind":"allow_once"},
+            {"optionId":"reject-once","name":"Restore the original profile","kind":"reject_once"}
+          ],
           "_meta": {
             "aelix/manualApproval": {
               "bindingId": "b-21",
@@ -8526,29 +8555,7 @@
               "purpose": "profile-reselection",
               "nonce": "a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7"
             }
-          },
-          "toolCall": {
-            "toolCallId": "profile-change-11111111111111111111111111111111",
-            "title": "Use the changed profile?",
-            "kind": "read",
-            "status": "pending",
-            "rawInput": {
-              "description": "quiet: user:agents/quiet.md (sha256:1111111111111111111111111111111111111111111111111111111111111111)\nCandidate: user:agents/quiet.md (sha256:2222222222222222222222222222222222222222222222222222222222222222)\nThe file revision changed outside the displayed profile fields.\nUse this version of the profile?",
-              "recorded": {"name":"quiet","scope":"user","revision":"sha256:1111111111111111111111111111111111111111111111111111111111111111"},
-              "candidate": {"name":"quiet","scope":"user","revision":"sha256:2222222222222222222222222222222222222222222222222222222222222222"},
-              "differences": [
-                {
-                  "field": "revision",
-                  "before": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-                  "after": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
-                }
-              ]
-            }
-          },
-          "options": [
-            {"optionId":"allow-once","name":"Use this profile once","kind":"allow_once"},
-            {"optionId":"reject-once","name":"Restore the original profile","kind":"reject_once"}
-          ]
+          }
         }
       }
     },
@@ -8568,7 +8575,7 @@
             "call_id": "studio-manual-24000000-0000-4000-8000-000000000001",
             "title": "Use the changed profile?",
             "action": null,
-            "description": "quiet: user:agents/quiet.md (sha256:1111111111111111111111111111111111111111111111111111111111111111)\nCandidate: user:agents/quiet.md (sha256:2222222222222222222222222222222222222222222222222222222222222222)\nThe file revision changed outside the displayed profile fields.\nUse this version of the profile?",
+            "description": "Profile: \"quiet\"\nRevision: sha256:1db1f5963ef9139b31457b3d0d9ca7cf56ccda47688c029724745b86195f0c2a → sha256:53756f46a1de84b564fe8b4a0e9c7e00c78c5d73ffe60775264324363aeb73d7\nScope: user → project.\nPermission mode: Ask (unchanged). Writes need approval: yes (unchanged).\nDelegation approval mode: inherit (unchanged).\nChanged: tools. Unchanged: skills, extensions, delegation, model, prompt, description.\nUse this version of the profile?",
             "command_type": "read",
             "options": [
               {"label":"Use this profile once","value":"allow-once","params":null},
@@ -8597,7 +8604,7 @@
             "call_id": "studio-manual-24000000-0000-4000-8000-000000000001",
             "title": "Use the changed profile?",
             "action": null,
-            "description": "quiet: user:agents/quiet.md (sha256:1111111111111111111111111111111111111111111111111111111111111111)\nCandidate: user:agents/quiet.md (sha256:2222222222222222222222222222222222222222222222222222222222222222)\nThe file revision changed outside the displayed profile fields.\nUse this version of the profile?",
+            "description": "Profile: \"quiet\"\nRevision: sha256:1db1f5963ef9139b31457b3d0d9ca7cf56ccda47688c029724745b86195f0c2a → sha256:53756f46a1de84b564fe8b4a0e9c7e00c78c5d73ffe60775264324363aeb73d7\nScope: user → project.\nPermission mode: Ask (unchanged). Writes need approval: yes (unchanged).\nDelegation approval mode: inherit (unchanged).\nChanged: tools. Unchanged: skills, extensions, delegation, model, prompt, description.\nUse this version of the profile?",
             "command_type": "read",
             "options": [
               {"label":"Use this profile once","value":"allow-once","params":null},

@@ -13,6 +13,8 @@ from aelix_acp.wire.transport import encode_frame
 
 
 FIXTURE = Path(__file__).with_name("fixtures") / "studio-93-s3-v1.json"
+# ACP PR #78's merged card, consent, description and reply fragments.
+MANUAL_VECTORS = json.loads(FIXTURE.with_name("acp-manual-approval-v1.json").read_text(encoding="utf-8"))
 PREFIX = "_aelix/session/"
 RELAY = "aelix/sessionRelay"
 CHILD = "aelix/child"
@@ -122,6 +124,11 @@ def load_cases():
 
 def wires(case, **fields):
     return [f["wire"] for f in case["frames"] if all(f["wire"].get(k) == v for k, v in fields.items())]
+
+
+def manual_ask(case):
+    return next(f["wire"] for f in case["frames"] if f["wire"].get("method") == "session/request_permission"
+                and MANUAL in f["wire"]["params"].get("_meta", {}))
 
 
 def projected_card(tool_call):
@@ -820,6 +827,69 @@ class S3Examples(unittest.TestCase):
         ws["children"][0]["state"] = "/fixture/private"
         with self.assertRaises(AssertionError):
             self.check_sockets(hints)
+
+    def check_manual_card(self, case):
+        """The copied card is ACP's example card byte for byte; Host shows its title, description and choices."""
+        ask = manual_ask(case)
+        params = ask["params"]
+        consent = MANUAL_VECTORS["profileCardConsent"]
+        lines = MANUAL_VECTORS["profileCardDescription"]
+        recorded = MANUAL_VECTORS["undisplayableLoad"]["data"]["recovery"]["original"]
+        before, after = lines[1].removeprefix("Revision: ").split(" → ")
+        self.assertEqual((lines[0], before, consent["scope"]["before"]),
+                         (f"Profile: {json.dumps(recorded['name'])}", recorded["revision"], recorded["scope"]))
+        candidate = {"name": recorded["name"], "scope": consent["scope"]["after"], "revision": after}
+        names = {"allow-once": "Use this profile once", "reject-once": "Restore the original profile"}
+        options = [{"optionId": c["optionId"], "name": names[c["optionId"]], "kind": c["kind"]}
+                   for c in MANUAL_VECTORS["choices"]]
+        meta = params["_meta"][MANUAL]
+        self.assertRegex(meta["nonce"], r"^[0-9a-f]{64}$")
+        self.assertRegex(params["toolCall"]["toolCallId"], r"^profile-change-[0-9a-f]{32}$")
+        self.assertEqual(consent["permissionMode"]["before"], case["given"]["posture"])
+        expected = {"jsonrpc": "2.0", "id": ask["id"], "method": "session/request_permission", "params": {
+            "sessionId": params["sessionId"],
+            "toolCall": {"toolCallId": params["toolCall"]["toolCallId"], "title": "Use the changed profile?",
+                         "kind": "read", "status": "pending",
+                         "rawInput": {"description": "\n".join(lines), "recorded": recorded,
+                                      "candidate": candidate, "consent": consent}},
+            "options": options,
+            "_meta": {MANUAL: {"bindingId": case["given"]["scope"]["bindingId"], "operation": "load",
+                               "purpose": "profile-reselection", "nonce": meta["nonce"]}}}}
+        self.assertEqual(encode_frame(ask), encode_frame(expected))
+        tool = params["toolCall"]
+        shown = [f["wire"]["data"] for f in case["frames"]
+                 if f.get("operation") == "load" and f["wire"]["name"] == "message.stream"]
+        self.assertEqual(len(shown), len(case["given"]["ownerConnections"]))
+        for data in shown:
+            card = data["msg_id"]
+            self.assertEqual(data["data"], {
+                "id": card, "call_id": card, "title": tool["title"], "action": None,
+                "description": tool["rawInput"]["description"], "command_type": tool["kind"],
+                "options": [{"label": o["name"], "value": o["optionId"], "params": None} for o in params["options"]]})
+        reply = next(f["wire"]["result"] for f in case["frames"] if f["wire"].get("id") == ask["id"]
+                     and "result" in f["wire"])
+        self.assertEqual(reply, {**MANUAL_VECTORS["reply"], "_meta": {MANUAL: {"nonce": meta["nonce"]}}})
+
+    def test_manual_card_copies_the_merged_acp_card(self):
+        composed = self.cases["composed-load-stop-and-reuse"]
+        self.check_manual_card(composed)
+        self.assertEqual(self.cases["h2-full"]["frames"][0]["wire"]["params"]["clientCapabilities"]["_meta"][MANUAL],
+                         MANUAL_VECTORS["offer"])
+        self.assertEqual(self.cases["h2-full"]["frames"][1]["wire"]["result"]["agentCapabilities"]["_meta"][MANUAL],
+                         MANUAL_VECTORS["ack"])
+        # The superseded card's differences, its params order and a Host copy that drifts from ACP all fail.
+        old = deepcopy(composed)
+        raw = manual_ask(old)["params"]["toolCall"]["rawInput"]
+        raw["differences"] = [{"field": "revision", "before": raw["recorded"]["revision"],
+                               "after": raw["candidate"]["revision"]}]
+        moved = deepcopy(composed)
+        ask = manual_ask(moved)
+        ask["params"] = {"_meta": ask["params"]["_meta"], **{k: v for k, v in ask["params"].items() if k != "_meta"}}
+        drift = deepcopy(composed)
+        next(f for f in drift["frames"] if f.get("operation"))["wire"]["data"]["data"]["description"] += "\n"
+        for mutated in (old, moved, drift):
+            with self.assertRaises(AssertionError):
+                self.check_manual_card(mutated)
 
     def test_delta_review_mutations_are_rejected(self):
         # A children/list row whose identity differs from the state frame at the same (epoch, id, seq).
