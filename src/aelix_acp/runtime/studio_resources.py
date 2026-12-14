@@ -310,6 +310,7 @@ class StudioResources:
         if not project["writable"] or project["exists"] != target.exists:
             return refusal("scope-readonly", scope="project", written=[])
         operation.target, operation.kind = target, kind
+        operation.changes = [{"key": edit["key"], "on": edit["on"]} for edit in changes]
         if not project["exists"] and (not operation.may_confirm_creation() or not self.supports("ui/enable")):
             return refusal("consent-required", cause="unanswered", scope="project", written=[])
         operation.native_keys = {edit["key"]: rows[edit["key"]]["key"] for edit in changes}
@@ -576,7 +577,8 @@ class StudioResources:
                 operation.original = original
                 reason = await reselection.approve(operation, previous, candidate)
                 if reason:
-                    return refusal("consent-required", cause=reason, recovery=reselection.recovery(original))
+                    return refusal("consent-required", **manual_approval.outcome_fields(reason, "cause"),
+                                   recovery=reselection.recovery(original))
         native = await self.apply(candidate, operation)
         if native.get("accepted") is False:
             if native["reason"] == "profile-changed" and requested:

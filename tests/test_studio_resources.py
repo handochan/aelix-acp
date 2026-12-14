@@ -439,11 +439,52 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
              "Check [redacted path] and continue."),
             (r'Check "/private/part\" with space/file.txt", then continue.',
              "Check [redacted path], then continue."),
-            ('Pick review / audit without a file.', "Pick review / audit without a file."),
+            ("Open %2Fprivate%2Ffile.txt, then continue.", "Open [redacted path]"),
+            # Ordinary text stays readable so the owner can tell what changes.
+            *((value, value) for value in (
+                "Pick review / audit without a file.", "읽기/쓰기 권한을 확인하세요.",
+                "Open https://example.invalid/public/a%2Fb now.", "TCP/IP and/or src/lib stay.",
+                "Save 50% off today.", "Split on \"/\" or '/' here.", r"Use \d+\s in the regex.",
+                r'Escape quotes as \" inside JSON.', "Ask the operator before any write.")),
         )
         for value, expected in cases:
             with self.subTest(value=value):
                 self.assertEqual(redact(value), expected)
+
+    def test_card_consent_vector_and_groups_cover_every_displayed_field(self):
+        from aelix_acp.runtime import profile_reselection
+        from aelix_acp.runtime.profile_refs import shown_text
+        vectors = json.loads(FIXTURE.with_name("acp-manual-approval-v1.json").read_text())
+        before, after = safe_preview(QUIET), safe_preview(PROJECT)
+        shown = shown_text(before), shown_text(after)
+        self.assertEqual(profile_reselection.consent(before, after, shown, "default"), vectors["profileCardConsent"])
+        grouped = [field for fields in profile_reselection.CONSENT_GROUPS.values() for field in fields]
+        self.assertEqual(len(grouped), len(set(grouped)))
+        # Free text is grouped through its digests; source and revision head the card.
+        displayed = (set(public_preview(QUIET)) - {"ref", "policy"}) | set(POLICY_FIELDS)
+        self.assertEqual(displayed - set(grouped), {"source", "approvalMode", "promptPreview", "promptTruncated",
+                                                     "description"})
+
+    async def test_preview_keeps_text_digests_and_refuses_consent_for_undisplayed_native_fields(self):
+        from aelix_acp.runtime.profile_refs import shown_text, text_integrity
+        native = {
+            "body": "Ask before writes.\r\nThen review.", "file_path": str(self.root / "quiet.md"),
+            "description": "Review only", "system_prompt": QUIET["promptMode"], "provider": None, "model": None,
+            "skills": [], "tools": [], "approval_mode": "inherit",
+            **{field: QUIET["policy"][name] for name, field in POLICY_FIELDS.items()},
+        }
+        candidate = preview(native, QUIET["ref"], QUIET["source"])
+        self.assertEqual(candidate["integrity"], text_integrity("Ask before writes.\nThen review.", "Review only"))
+        self.assertEqual(shown_text(candidate)["prompt"][1], True)
+        self.assertEqual(safe_preview(candidate, stored=True)["integrity"], candidate["integrity"])
+        self.assertNotIn("integrity", public_preview(candidate))
+        # A replaced character makes the display differ from the text.
+        for body in ("Ask before writes.​", "Ask\tbefore writes."):
+            hidden = preview({**native, "body": body}, QUIET["ref"], QUIET["source"])
+            self.assertEqual(shown_text(hidden)["prompt"][1], False)
+        self.assertNotIn("safeForConsent", candidate)
+        extra = preview({**native, "mcp_servers": ["fixture"]}, QUIET["ref"], QUIET["source"])
+        self.assertIs(extra["safeForConsent"], False)
 
     async def test_large_catalog_limit_one_uses_one_native_discovery_pass(self):
         del self.resources.inspect

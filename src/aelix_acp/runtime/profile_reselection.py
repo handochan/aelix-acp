@@ -8,11 +8,22 @@ import secrets
 import uuid
 
 from . import manual_approval
-from .profile_refs import DisplayTooLarge, POLICY_FIELDS, safe_preview, valid_preview, valid_ref
+from .profile_refs import DisplayTooLarge, POLICY_FIELDS, safe_preview, shown_text, valid_preview, valid_ref
 from ..wire.errors import ProtocolError
 
 APPROVAL_SECONDS = 45
 RESTORE_MESSAGE = "Restore the original profile, then reopen this session."
+# The card's fixed consent fields: each group reports changed or unchanged.
+# Free text is compared through raw-text digests, never through its display.
+CONSENT_GROUPS = {
+    "tools": ("tools", "builtinTools", "excludeTools"),
+    "skills": ("skills", "inheritSkills"),
+    "extensions": ("extensions", "inheritExtensions"),
+    "delegation": ("role", "agents", "outputCap", "timeoutMs"),
+    "model": ("provider", "model", "thinking"),
+    "prompt": ("promptMode", "contextFiles"),
+    "description": (),
+}
 
 
 class Stopped(ProtocolError):
@@ -99,7 +110,8 @@ def load_error(reason, original):
     message = ("A revision-bound profile cannot be applied by this runtime."
                if reason == "guard-unavailable" else RESTORE_MESSAGE)
     return ProtocolError(message, -32004, {
-        "kind": "profile_reselection_required", "reason": reason, "recovery": recovery(original),
+        "kind": "profile_reselection_required", **manual_approval.outcome_fields(reason, "reason"),
+        "recovery": recovery(original),
     })
 
 
@@ -148,39 +160,91 @@ def changed(recorded, candidate, original, before=None, after=None):
             "recovery": recovery(original)}
 
 
+def field_value(preview, field):
+    return preview["policy"][field] if field in POLICY_FIELDS else preview[field]
+
+
+def displayable(before, after):
+    """Whether every changed free-text field appears on the card as its raw text."""
+    (old_prompt, old_exact), (new_prompt, new_exact) = before["prompt"], after["prompt"]
+    # A change past the displayed head of the prompt is never shown.
+    if old_prompt != new_prompt and not (old_exact and new_exact and old_prompt[1] == new_prompt[1]):
+        return False
+    (old_text, old_exact), (new_text, new_exact) = before["description"], after["description"]
+    return old_text == new_text or (old_exact and new_exact)
+
+
+def consent(before, after, shown, mode):
+    """The card's fixed, enumerated consent fields. None of them carries free text."""
+    summary: dict[str, object] = {
+        **manual_approval.permission_consent(mode),
+        "approvalMode": {"before": before["approvalMode"], "after": after["approvalMode"]},
+    }
+    for group, fields in CONSENT_GROUPS.items():
+        changed = any(field_value(before, field) != field_value(after, field) for field in fields)
+        if group in shown[0]:
+            changed = changed or shown[0][group][0] != shown[1][group][0]
+        summary[group] = "changed" if changed else "unchanged"
+    return summary
+
+
+def consent_lines(before, after, summary):
+    old, new = before["approvalMode"], after["approvalMode"]
+    approval = f"{old} (unchanged)" if old == new else f"{old} → {new}"
+    changed = [group for group in CONSENT_GROUPS if summary[group] == "changed"]
+    unchanged = [group for group in CONSENT_GROUPS if summary[group] == "unchanged"]
+    return [f"Delegation approval mode: {approval}.",
+            f"Changed: {', '.join(changed) or 'none'}. Unchanged: {', '.join(unchanged) or 'none'}."]
+
+
+def card_mode(operation):
+    # During an opening load the saved mode is applied after the profile.
+    session = operation.session
+    if operation.manual_operation == manual_approval.LOAD:
+        return session.launch_mode
+    return session.controls.permission_mode
+
+
 async def approve(operation, before, after):
     session = operation.session
     try:
         operation.require_current()
     except Stopped:
         return "cancelled"
-    if (not manual_approval.available(operation)
-            or not before.get("safeForConsent", True) or not after.get("safeForConsent", True)):
+    if not manual_approval.available(operation):
         return "unanswered"
+    shown = shown_text(before), shown_text(after)
+    if (not before.get("safeForConsent", True) or not after.get("safeForConsent", True)
+            or None in shown or not displayable(*shown)):
+        # Redaction, truncation or a hidden character could hide part of the
+        # change. Refuse rather than ask about something the card cannot show.
+        return manual_approval.UNDISPLAYABLE
+    mode = card_mode(operation)
     original, candidate = before["ref"], after["ref"]
     delta = differences(original, candidate, before, after)
+    summary = consent(before, after, shown, mode)
     lines = [
         f"{original['name']}: {before['source']} ({original['revision']})",
         f"Candidate: {after['source']} ({candidate['revision']})",
+        manual_approval.permission_line(mode),
+        *consent_lines(before, after, summary),
     ]
     for field in delta:
-        name = field["field"]
-        if name == "omittedPrompt":
-            lines.append("The omitted portion of the prompt changed.")
-        elif name not in {"source", "revision"}:
-            lines.append(f"{name}: {json.dumps(field['before'], ensure_ascii=False)} → "
+        # A changed omitted prompt was refused above. Line endings can still
+        # move its raw cut without changing the text.
+        if field["field"] not in {"source", "revision", "omittedPrompt"}:
+            lines.append(f"{field['field']}: {json.dumps(field['before'], ensure_ascii=False)} → "
                          f"{json.dumps(field['after'], ensure_ascii=False)}")
-    if len(lines) == 2:
-        lines.append("The file revision changed outside the displayed profile fields.")
-        if before["promptTruncated"] and after["promptTruncated"]:
-            lines.append("The omitted portion of the prompt may have changed.")
+    if (before["approvalMode"] == after["approvalMode"]
+            and all(summary[group] == "unchanged" for group in CONSENT_GROUPS)):
+        lines.append("Only the file changed. Its profile fields and prompt text are the same.")
     lines.append("Use this version of the profile?")
     params = {
         "sessionId": session.id,
         "toolCall": {"toolCallId": "profile-change-" + uuid.uuid4().hex,
                      "title": "Use the changed profile?", "kind": "read", "status": "pending",
                      "rawInput": {"description": "\n".join(lines), "recorded": original,
-                                  "candidate": candidate, "differences": delta}},
+                                  "candidate": candidate, "differences": delta, "consent": summary}},
         "options": [
             {"optionId": "allow-once", "name": "Use this profile once", "kind": "allow_once"},
             {"optionId": "reject-once", "name": "Restore the original profile", "kind": "reject_once"},

@@ -1,11 +1,37 @@
 """Connection-scoped D16 manual approval over ACP's permission request."""
 from __future__ import annotations
 
+from .controls import PERMISSION_MODES
+
 META_KEY = "aelix/manualApproval"
 VERSION = {"version": 1}
 LOAD = "load"
 LIVE_METHODS = frozenset({"profiles/use", "selections/set"})
 MAX_CARD_BYTES = 64 * 1024
+# The fixed refusal detail when a card could not show a consent-relevant part
+# of the change. The D16 cause or reason stays `unanswered`: nothing was asked.
+UNDISPLAYABLE = "undisplayable-change"
+MODE_NAMES = {mode: name for mode, name, _description in PERMISSION_MODES}
+
+
+def permission_consent(mode):
+    """Fixed card fields for the session permission mode, which no card changes."""
+    ask = mode == "default"
+    return {"permissionMode": {"before": mode, "after": mode},
+            "writesNeedApproval": {"before": ask, "after": ask}}
+
+
+def permission_line(mode):
+    answer = "yes" if mode == "default" else "no"
+    return (f"Permission mode: {MODE_NAMES.get(mode, mode)} (unchanged). "
+            f"Writes need approval: {answer} (unchanged).")
+
+
+def outcome_fields(reason, key):
+    """D16 refusal fields for a decision other than allow-once, under `key`."""
+    if reason == UNDISPLAYABLE:
+        return {key: "unanswered", "detail": UNDISPLAYABLE}
+    return {key: reason}
 
 
 def offered(capabilities):

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+import json
 import os
 from pathlib import Path
 import stat
@@ -83,6 +84,7 @@ class SelectionWrite(profile_reselection.Operation):
         self.confirmation_sent = False
         self.target = None
         self.kind = None
+        self.changes = []
         self.native_keys = {}
 
     def awaiting_native(self):
@@ -116,6 +118,20 @@ class SelectionWrite(profile_reselection.Operation):
 
 def file_label(kind):
     return ".aelix/" + ("mcp.json" if kind == "mcp" else "settings.json")
+
+
+def creation_consent(operation):
+    """The first-file card's fixed consent fields, and the description that shows them."""
+    mode = operation.session.controls.permission_mode
+    turn_on = [edit["key"] for edit in operation.changes if edit["on"]]
+    turn_off = [edit["key"] for edit in operation.changes if not edit["on"]]
+    # The keys are the binding's public selection keys from the request.
+    summary = {**manual_approval.permission_consent(mode), "projectFile": file_label(operation.kind),
+               "creates": True, "kind": operation.kind, "turnOn": turn_on, "turnOff": turn_off}
+    lines = [CREATE_TITLE, manual_approval.permission_line(mode),
+             f"Selections ({operation.kind}): turn on {json.dumps(turn_on, ensure_ascii=False)}; "
+             f"turn off {json.dumps(turn_off, ensure_ascii=False)}."]
+    return summary, "\n".join(lines)
 
 
 def project_target(session, kind, scopes):

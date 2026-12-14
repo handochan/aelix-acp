@@ -382,11 +382,13 @@ Reopen the session before mutating again when the worker and saved preferences
 may have diverged.
 
 Studio's relay saves `agentRef` and a bounded, redacted `agentPreview`.
+The saved preview also keeps `integrity`, the SHA-256 digests of the raw
+prompt's first 512 characters, the rest of the prompt and the description.
 On load, a matching ref restores with the saved model, permission mode and
 verified tool override. Direct management, `/agents use`, and name-only
-restoration keep the legacy name-based behavior. For drift, ACP asks
-once through `session/request_permission`, including the original and
-candidate source, revision and changed fields in the card. A stale explicit
+restoration keep the legacy name-based behavior. For drift that a card can
+show, ACP asks once through `session/request_permission`, including the
+original and candidate source, revision and changed fields in the card. A stale explicit
 pick returns `profile-changed` before the card. Decline, cancellation, 45-second
 timeout, and a candidate that changes again during apply require restoring
 the original profile and reopening the same conversation. A load refusal
@@ -444,17 +446,57 @@ the cancelled operation settles. Until that forwarding is available, ACP's
 
 A declined, cancelled, or unanswered card follows the D16 refusal or recovery
 path. ACP rechecks profile operation lifetime at native application, SQLite
-commit admission, and binding publication. Profile card descriptions and
-structured differences redact absolute Windows and POSIX paths, home-relative
-paths, and URL credentials. Drive paths and file URIs take precedence over
-URL user info. If a path's end is ambiguous, ACP redacts the rest of that line.
+commit admission, and binding publication.
+
+Host shows a card's title, `rawInput.description` and choices. Each
+consent-relevant part of the change is a fixed description line produced by
+ACP. The enumerated `rawInput.consent` object carries the same values and no
+free text.
+
+| Purpose | `rawInput.consent` |
+|---|---|
+| `profile-reselection` | `permissionMode` and `writesNeedApproval` before and after (the session's Ask or Yolo mode, which the card leaves as it is), the profile's `approvalMode` before and after, and `changed` or `unchanged` for `tools`, `skills`, `extensions`, `delegation`, `model`, `prompt` and `description` |
+| `project-file-create` | `permissionMode`, `writesNeedApproval`, `projectFile:".aelix/settings.json"`, `creates:true`, `kind`, and the request's public `turnOn` and `turnOff` keys |
+
+The profile groups cover every displayed field. ACP compares the prompt and
+description through the `integrity` digests, never through the redacted
+display. A card shows a changed prompt or description only when both of its
+displays are the raw text. A prompt change must also lie within the first 512
+characters. ACP sends no card when the change cannot be shown that way. This
+includes a redacted or truncated text, a hidden character replaced in the
+display, an authority field changed by redaction, a native field that the
+preview does not display, and a saved record with no digests whose text is
+redacted or truncated. Profile drift on load then returns `reason:"unanswered"`
+with `detail:"undisplayable-change"`. A live `profiles/use` returns
+`consent-required` with `cause:"unanswered"` and the same `detail`. Both keep
+the D16 recovery, and Studio's current parser accepts both refusals. When no
+displayed field or text changed, for example after a formatting edit, the card
+says that only the file changed.
+
+Each profile display redacts the following, including `profiles/show`, stale
+differences and saved previews:
+
+- absolute POSIX, drive, UNC, verbatim and device paths with either slash
+- home-relative and environment-rooted paths (`~`, `~user`, `$VAR`, `${VAR}`,
+  `%VAR%` and `$env:VAR`)
+- `file:` URLs and URL user info
+
+Detection also runs on the text after each of up to three decoding passes for
+percent escapes, `\/` and `\\`, `\uXXXX` and `\xXX`, and HTML numeric
+references. A slash after an opening quote starts a path. So does an ASCII path
+directly after text in another script. Drive paths and file URIs take
+precedence over URL user info. If a path's end is ambiguous, ACP redacts the
+rest of that line. `PATH_FORMS` in `tests/test_profile_reselection.py` checks
+each form against what ACP emits.
 
 `tests/fixtures/studio-7-d16-v1.json` covers D16 decision outcomes, display
-differences, recovery, and native effects. The negotiation, card and reply
-wire fragments, including the echoed nonce, are in
-`tests/fixtures/acp-manual-approval-v1.json`. Synchronizing the shared D16
-fixture in Studio requires updating its renderer and web-host copies and the
-web-host checksum assertion together. [ACP #72 review](https://github.com/handochan/aelix-acp/issues/72#issuecomment-7679112097)
+differences, recovery, and native effects. The negotiation, card, consent and
+reply wire fragments are in `tests/fixtures/acp-manual-approval-v1.json`,
+including the echoed nonce and both `undisplayable-change` refusals.
+Synchronizing the shared D16 fixture in Studio requires updating its renderer
+and web-host copies and the web-host checksum assertion together. A Studio
+label for `detail:"undisplayable-change"` is part of the same follow-up.
+[PR #78 review](https://github.com/handochan/aelix-acp/pull/78#issuecomment-7679112097)
 
 ### Project selections
 

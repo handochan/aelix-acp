@@ -1494,12 +1494,13 @@ class Session:
             try:
                 operation.require_current()
                 if operation.may_confirm_creation():
+                    consent, description = studio_selections.creation_consent(operation)
                     params = {
                         "sessionId": self.id,
                         "toolCall": {
                             "toolCallId": "selection-create-" + uuid.uuid4().hex,
                             "title": "Create project settings?", "kind": "edit", "status": "pending",
-                            "rawInput": {"description": studio_selections.CREATE_TITLE},
+                            "rawInput": {"description": description, "consent": consent},
                         },
                         "options": [
                             {"optionId": "allow-once", "name": "Create once", "kind": "allow_once"},

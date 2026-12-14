@@ -612,6 +612,14 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
                 tag = card["params"]["_meta"]["aelix/manualApproval"]
                 self.assertRegex(tag["nonce"], r"^[0-9a-f]{64}$")
                 self.assertEqual({k: v for k, v in tag.items() if k != "nonce"}, MANUAL_VECTORS["projectCard"])
+                # Fails on 7855aacf: the card did not say which selections the new file saves.
+                raw = card["params"]["toolCall"]["rawInput"]
+                self.assertEqual(raw["consent"], MANUAL_VECTORS["projectCardConsent"])
+                self.assertEqual(raw["description"].splitlines(), [
+                    studio_selections.CREATE_TITLE,
+                    "Permission mode: Ask (unchanged). Writes need approval: yes (unchanged).",
+                    'Selections (skill): turn on []; turn off ["review"].',
+                ])
         self.assertTrue(any(frame["method"] == "$/cancel_request" for frame in self.client_frames))
 
     async def test_unverified_host_cannot_admit_first_file_creation(self):
