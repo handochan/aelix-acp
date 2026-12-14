@@ -346,8 +346,8 @@ class StudioResources:
                     return refusal("consent-required", cause="cancelled", scope="project", written=[])
                 return refusal("cancelled")
             if reason == "consent-required":
-                return refusal(reason, cause=operation.consent_cause or "unanswered",
-                               scope="project", written=[])
+                cause = manual_approval.outcome_fields(operation.consent_cause or "unanswered", "cause")
+                return refusal(reason, **cause, scope="project", written=[])
             if reason == "scope-readonly":
                 return refusal(reason, scope="project", written=[])
             return refusal(reason)

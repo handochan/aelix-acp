@@ -2,16 +2,25 @@
 from __future__ import annotations
 
 from .controls import PERMISSION_MODES
+from ..wire.errors import ProtocolError
 
 META_KEY = "aelix/manualApproval"
 VERSION = {"version": 1}
 LOAD = "load"
 LIVE_METHODS = frozenset({"profiles/use", "selections/set"})
 MAX_CARD_BYTES = 64 * 1024
-# The fixed refusal detail when a card could not show a consent-relevant part
-# of the change. The D16 cause or reason stays `unanswered`: nothing was asked.
+# The fixed refusal detail when the card fields cannot describe a change, or
+# a card cannot be sent. The D16 cause or reason stays `unanswered`: nothing
+# was asked.
 UNDISPLAYABLE = "undisplayable-change"
 MODE_NAMES = {mode: name for mode, name, _description in PERMISSION_MODES}
+
+
+class CardTooLarge(ProtocolError):
+    """A card frame over MAX_CARD_BYTES. ACP sends nothing, so nothing was shown."""
+
+    def __init__(self):
+        super().__init__("Manual approval card exceeds the byte limit")
 
 
 def permission_consent(mode):

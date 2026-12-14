@@ -280,7 +280,7 @@ class Server:
             frame = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
             if manual:
                 if len(encode_frame(frame)) > manual_approval.MAX_CARD_BYTES:
-                    raise ProtocolError("Manual approval card exceeds the byte limit")
+                    raise manual_approval.CardTooLarge()
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + (timeout or CLIENT_REQUEST_SECONDS)
                 async with asyncio.timeout_at(deadline):

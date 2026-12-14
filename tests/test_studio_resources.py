@@ -439,13 +439,12 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
              "Check [redacted path] and continue."),
             (r'Check "/private/part\" with space/file.txt", then continue.',
              "Check [redacted path], then continue."),
-            ("Open %2Fprivate%2Ffile.txt, then continue.", "Open [redacted path]"),
-            # Ordinary text stays readable so the owner can tell what changes.
+            # Ordinary text stays readable in D16 displays.
             *((value, value) for value in (
                 "Pick review / audit without a file.", "읽기/쓰기 권한을 확인하세요.",
                 "Open https://example.invalid/public/a%2Fb now.", "TCP/IP and/or src/lib stay.",
-                "Save 50% off today.", "Split on \"/\" or '/' here.", r"Use \d+\s in the regex.",
-                r'Escape quotes as \" inside JSON.', "Ask the operator before any write.")),
+                "Save 50% off today.", r"Use \d+\s in the regex.", r'Escape quotes as \" inside JSON.',
+                "Ask the operator before any write.")),
         )
         for value, expected in cases:
             with self.subTest(value=value):
@@ -453,38 +452,57 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
 
     def test_card_consent_vector_and_groups_cover_every_displayed_field(self):
         from aelix_acp.runtime import profile_reselection
-        from aelix_acp.runtime.profile_refs import shown_text
+        from aelix_acp.runtime.profile_refs import CONSENT_GROUPS, consent_integrity
         vectors = json.loads(FIXTURE.with_name("acp-manual-approval-v1.json").read_text())
         before, after = safe_preview(QUIET), safe_preview(PROJECT)
-        shown = shown_text(before), shown_text(after)
-        self.assertEqual(profile_reselection.consent(before, after, shown, "default"), vectors["profileCardConsent"])
-        grouped = [field for fields in profile_reselection.CONSENT_GROUPS.values() for field in fields]
+        old, new = consent_integrity(before), consent_integrity(after)
+        self.assertEqual(profile_reselection.consent(before, after, old, new, "default"), vectors["profileCardConsent"])
+        self.assertEqual(profile_reselection.card_lines(before, after, old, new, "default"),
+                         vectors["profileCardDescription"])
+        grouped = [field for fields in CONSENT_GROUPS.values() for field in fields]
         self.assertEqual(len(grouped), len(set(grouped)))
-        # Free text is grouped through its digests; source and revision head the card.
+        # Scope and approvalMode are card fields of their own. The prompt digest covers truncation.
         displayed = (set(public_preview(QUIET)) - {"ref", "policy"}) | set(POLICY_FIELDS)
-        self.assertEqual(displayed - set(grouped), {"source", "approvalMode", "promptPreview", "promptTruncated",
-                                                     "description"})
+        self.assertEqual(displayed - set(grouped), {"source", "approvalMode", "promptTruncated"})
 
-    async def test_preview_keeps_text_digests_and_refuses_consent_for_undisplayed_native_fields(self):
-        from aelix_acp.runtime.profile_refs import shown_text, text_integrity
+    async def test_preview_keeps_consent_digests_and_refuses_consent_for_undisplayed_native_fields(self):
+        from aelix_acp.runtime.profile_refs import consent_integrity, valid_integrity
         native = {
-            "body": "Ask before writes.\r\nThen review.", "file_path": str(self.root / "quiet.md"),
+            "body": "Ask before writes.\r\nThen review /private/fixture.txt", "file_path": str(self.root / "quiet.md"),
             "description": "Review only", "system_prompt": QUIET["promptMode"], "provider": None, "model": None,
             "skills": [], "tools": [], "approval_mode": "inherit",
             **{field: QUIET["policy"][name] for name, field in POLICY_FIELDS.items()},
         }
         candidate = preview(native, QUIET["ref"], QUIET["source"])
-        self.assertEqual(candidate["integrity"], text_integrity("Ask before writes.\nThen review.", "Review only"))
-        self.assertEqual(shown_text(candidate)["prompt"][1], True)
-        self.assertEqual(safe_preview(candidate, stored=True)["integrity"], candidate["integrity"])
+        self.assertTrue(valid_integrity(candidate["integrity"]))
+        # The digests and lengths cover native's values as returned, line endings included.
+        self.assertEqual((candidate["integrity"]["promptLength"], candidate["integrity"]["descriptionLength"]),
+                         (len(native["body"]), len(native["description"])))
+        lf = preview({**native, "body": native["body"].replace("\r\n", "\n")}, QUIET["ref"], QUIET["source"])
+        self.assertNotEqual(lf["integrity"]["prompt"], candidate["integrity"]["prompt"])
+        stored = safe_preview(json.loads(json.dumps(candidate)), stored=True)
+        self.assertEqual(stored["integrity"], candidate["integrity"])
         self.assertNotIn("integrity", public_preview(candidate))
-        # A replaced character makes the display differ from the text.
-        for body in ("Ask before writes.​", "Ask\tbefore writes."):
-            hidden = preview({**native, "body": body}, QUIET["ref"], QUIET["source"])
-            self.assertEqual(shown_text(hidden)["prompt"][1], False)
-        self.assertNotIn("safeForConsent", candidate)
+        self.assertNotIn("/private/", json.dumps(candidate))
+        # The digests compare the raw text, not its redacted display.
+        other = preview({**native, "body": "Ask before writes.\nThen review /private/other.txt"},
+                        QUIET["ref"], QUIET["source"])
+        self.assertEqual(other["promptPreview"], candidate["promptPreview"])
+        self.assertNotEqual(other["integrity"]["prompt"], candidate["integrity"]["prompt"])
+        self.assertEqual(other["integrity"]["tools"], candidate["integrity"]["tools"])
+        # A native field that the preview does not project leaves no digests to describe it.
         extra = preview({**native, "mcp_servers": ["fixture"]}, QUIET["ref"], QUIET["source"])
+        self.assertNotIn("integrity", extra)
         self.assertIs(extra["safeForConsent"], False)
+        self.assertIsNone(consent_integrity(extra))
+        # A saved record without digests stands for itself only when nothing was redacted, truncated or emptied.
+        self.assertIsNotNone(consent_integrity(safe_preview(QUIET)))
+        self.assertIsNone(consent_integrity({k: v for k, v in candidate.items() if k != "integrity"}))
+        for legacy in ({**QUIET, "tools": ["[redacted path]"]}, {**QUIET, "skills": ["[redacted credential]"]},
+                       {**QUIET, "policy": {**QUIET["policy"], "agents": ["[redacted path]"]}},
+                       {**QUIET, "promptTruncated": True}, {**QUIET, "promptPreview": ""}, {**QUIET, "description": ""}):
+            with self.subTest(legacy=legacy):
+                self.assertIsNone(consent_integrity(safe_preview(legacy, stored=True)))
 
     async def test_large_catalog_limit_one_uses_one_native_discovery_pass(self):
         del self.resources.inspect

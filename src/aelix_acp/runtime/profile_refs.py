@@ -23,44 +23,38 @@ NATIVE_FIELDS = frozenset({
     "name", "scope", "file_path", "filePath", "ref", "description", "body", "system_prompt",
     "provider", "model", "tools", "skills", "approval_mode", *POLICY_FIELDS.values(),
 })
+# A manual card's consent groups, by preview field. promptPreview stands for
+# the whole prompt. Scope and approvalMode are card fields of their own.
+CONSENT_GROUPS = {
+    "tools": ("tools", "builtinTools", "excludeTools"),
+    "skills": ("skills", "inheritSkills"),
+    "extensions": ("extensions", "inheritExtensions"),
+    "delegation": ("role", "agents", "outputCap", "timeoutMs"),
+    "model": ("provider", "model", "thinking"),
+    "prompt": ("promptMode", "contextFiles", "promptPreview"),
+    "description": ("description",),
+}
+TEXT_LENGTHS = {"prompt": "promptPreview", "description": "description"}
 
 
 MAX_PREVIEW_BYTES = 24 * 1024
 MAX_REDACTION_INPUT = 16384
-PROMPT_PREVIEW = 512
 # Absolute paths can contain spaces and quote characters. In free text,
 # redact through the line unless a double quote gives an unambiguous end.
 # Treat the slashes of an ordinary URL scheme as part of the URL.
-PATH_COMPONENT = r"""(?=[^/\s"'`]|[^\S\n]+[^\n/]+/)"""
+PATH_COMPONENT = r"(?=[^/\s]|[ \t]+[^\n/]+/)"
 UNC_SLASHES = rf"(?:(?<!:)|(?<=external:))/{{2,}}{PATH_COMPONENT}"
-# Home-relative and environment-rooted: ~, ~user, $VAR, ${VAR}, %VAR% and $env:VAR.
-HOME_PATH = r"(?:~[\w.-]*|\$\{?[a-z_][a-z0-9_]*\}?|%[a-z_][a-z0-9_]*%|\$env:[a-z_][a-z0-9_]*)[\\/]"
+HOME_PATH = r"(?:~[\w.-]*|\$HOME|\$\{HOME\}|%USERPROFILE%)[\\/]"
 PATH_START = rf"(?:file:/|[a-z]:[\\/]|\\\\|{UNC_SLASHES}|{HOME_PATH}|/{PATH_COMPONENT})"
-# A word character ends a relative path such as src/lib. Prose in another
-# script can run straight into an ASCII path, unlike a slash between two words
-# of that script.
-PATH_BOUNDARY = r"(?:(?<![\w/\\.])|(?<=[^\x00-\x7f])(?!/[^\x00-\x7f]))"
-# Directly after an opening quote, a slash starts a path even before a space.
-QUOTE_ROOT = r"""(?:['`‘“«「『](?=/[^\n'"`’”»」』]))"""
 REDACTION = re.compile(
     r"""(?ix)(?P<key>(?<!\w)["']?(?:api[_ -]?key|password|passwd|secret|"""
     r"""(?:access|refresh|auth)[_ -]?token|authorization)["']?[ \t]*[:=][ \t]*)"""
     r"""|(?P<bearer>\bbearer[ \t]+)"""
-    rf"""|(?P<quoted_path>"(?={PATH_START}|/[^\n"]))"""
-    rf"""|(?P<line_path>(?:{PATH_BOUNDARY}{PATH_START}|['`]{PATH_START}|{QUOTE_ROOT})[^\n]*)"""
+    rf"""|(?P<quoted_path>"(?={PATH_START}))"""
+    rf"""|(?P<line_path>(?:(?<![\w/\\.]){PATH_START}|['`]{PATH_START})[^\n]*)"""
     r"|(?P<secret>\b(?:sk-(?:proj-|ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{8,}"
     r"""|\b[a-z][a-z0-9+.-]*://[^\s/?#<>"`]+@)"""
 )
-PATH_KINDS = frozenset({"quoted_path", "line_path"})
-# Escapes that can spell a path separator, drive colon or URL user info.
-# Detection also runs on the text with these decoded. An escaped quote stays:
-# the literal scan already reads it as part of a quoted value.
-ESCAPE = re.compile(
-    r"%(?P<percent>[0-9a-f]{2})|\\u(?P<unicode>[0-9a-f]{4})|\\x(?P<byte>[0-9a-f]{2})"
-    r"|\\(?P<char>[/\\])|&#(?:x(?P<hex>[0-9a-f]{1,6})|(?P<decimal>[0-9]{1,7}));",
-    re.IGNORECASE,
-)
-ESCAPE_PASSES = 3  # Covers text that was encoded more than once.
 MARKER = re.compile(r"\[redacted (?:path|credential)\]")
 LEGACY_REDACTION_REMAINDER = re.compile(r"(\[redacted (?:path|credential)\])[^\r\n]*")
 AUTH_SCHEME = re.compile(r"(?:bearer|basic|token)[ \t]+", re.IGNORECASE)
@@ -144,75 +138,6 @@ def credential_end(value, match):
     return scalar.end() if scalar else start
 
 
-def sensitive_spans(value):
-    """`(start, end, is_path)` for each sensitive span, or None if an extent is unknown."""
-    spans = []
-    position = 0
-    while match := REDACTION.search(value, position):
-        kind = match.lastgroup
-        end = match.end()
-        if kind in {"key", "bearer"}:
-            end = credential_end(value, match)
-        elif kind == "quoted_path":
-            end = quoted_path_end(value, match.start())
-        if end is None:
-            return None
-        spans.append((match.start(), end, kind in PATH_KINDS))
-        position = end
-    return spans
-
-
-def escaped_character(match):
-    if match.group("char") is not None:
-        return match.group("char")
-    for group, base in (("percent", 16), ("unicode", 16), ("byte", 16), ("hex", 16), ("decimal", 10)):
-        digits = match.group(group)
-        if digits is None:
-            continue
-        code = int(digits, base)
-        # Control characters stay encoded, so decoding cannot end a line or
-        # quoted value early. A single byte above ASCII is part of a sequence.
-        if (code < 0x20 or code == 0x7F or 0xD800 <= code <= 0xDFFF or code > 0x10FFFF
-                or (code > 0x7F and group in ("percent", "byte"))):
-            return None
-        return chr(code)
-    return None
-
-
-def decoded_views(value):
-    """Yield `value` decoded once, twice and so on, with each character's span in `value`.
-
-    Every view is checked: a later pass can also collapse an escaped
-    backslash pair that spelled a UNC prefix.
-    """
-    if ESCAPE.search(value) is None:
-        return
-    text, starts, ends = value, list(range(len(value))), list(range(1, len(value) + 1))
-    for _ in range(ESCAPE_PASSES):
-        chars, step_starts, step_ends = [], [], []
-        position = 0
-        for match in ESCAPE.finditer(text):
-            character = escaped_character(match)
-            if character is None:
-                continue
-            chars.append(text[position:match.start()])
-            step_starts.extend(range(position, match.start()))
-            step_ends.extend(range(position + 1, match.start() + 1))
-            chars.append(character)
-            step_starts.append(match.start())
-            step_ends.append(match.end())
-            position = match.end()
-        if not position:
-            return
-        chars.append(text[position:])
-        step_starts.extend(range(position, len(text)))
-        step_ends.extend(range(position + 1, len(text) + 1))
-        starts = [starts[index] for index in step_starts]
-        ends = [ends[index - 1] for index in step_ends]
-        text = "".join(chars)
-        yield text, starts, ends
-
-
 def redact(value, *, stored=False):
     # Work on complete spans before applying any display-length cutoff.
     if len(value) > MAX_REDACTION_INPUT:
@@ -222,35 +147,23 @@ def redact(value, *, stored=False):
         # Older previews could leave a path suffix after either marker, since
         # a drive path with @ could be mistaken for URL user info.
         value = LEGACY_REDACTION_REMAINDER.sub(r"\1", value)
-    spans = sensitive_spans(value)
-    if spans is None:
-        return ""  # The extent of this value cannot be established.
-    # Percent, JSON and HTML escapes can spell a separator or user info.
-    for decoded, starts, ends in decoded_views(value):
-        hidden = sensitive_spans(decoded)
-        if hidden is None:
-            return ""
-        spans += [(starts[start], ends[end - 1], path) for start, end, path in hidden]
     pieces = []
     position = 0
-    for start, end, path in merge_spans(spans):
-        pieces.append(value[position:start])
-        pieces.append("[redacted path]" if path else "[redacted credential]")
+    while match := REDACTION.search(value, position):
+        kind = match.lastgroup
+        end = match.end()
+        if kind in {"key", "bearer"}:
+            end = credential_end(value, match)
+        elif kind == "quoted_path":
+            end = quoted_path_end(value, match.start())
+        if end is None:
+            return ""  # The extent of this value cannot be established.
+        pieces.append(value[position:match.start()])
+        pieces.append("[redacted path]" if kind in {"line_path", "quoted_path"} else "[redacted credential]")
         if value[end - 1:end] == "\n":
             pieces.append("\n")
         position = end
     return "".join(pieces) + value[position:]
-
-
-def merge_spans(spans):
-    merged = []
-    for start, end, path in sorted(spans):
-        if merged and start < merged[-1][1]:
-            previous_start, previous_end, previous_path = merged[-1]
-            merged[-1] = (previous_start, max(previous_end, end), previous_path or path)
-        else:
-            merged.append((start, end, path))
-    return merged
 
 
 def catalog_description(value, *, stored=False):
@@ -268,51 +181,56 @@ def display_text(value, *, multiline=False):
     )
 
 
-def newlines(value):
-    return value.replace("\r\n", "\n").replace("\r", "\n")
+def field_value(preview, field):
+    return preview["policy"][field] if field in POLICY_FIELDS else preview[field]
 
 
-def text_digest(part, value):
-    data = f"studio-profile-text/1\0{part}\0".encode("utf-8") + value.encode("utf-8", "surrogatepass")
-    return hashlib.sha256(data).hexdigest()
+def redacted(value):
+    if isinstance(value, list):
+        return any(redacted(item) for item in value)
+    return isinstance(value, str) and MARKER.search(value) is not None
 
 
-def text_integrity(prompt, description):
-    """Digests of a profile's raw free text, kept beside its redacted display.
+def projection_integrity(value):
+    """SHA-256 of each consent group's values, and the lengths of the prompt and description.
 
-    A card compares raw text through these digests rather than through the
-    redacted display.
+    `value(field)` returns a preview field before redaction, with the whole
+    prompt for promptPreview. A card describes a change only through these.
     """
-    prompt = newlines(prompt)
-    return {"promptHead": text_digest("prompt-head", prompt[:PROMPT_PREVIEW]),
-            "promptRest": text_digest("prompt-rest", prompt[PROMPT_PREVIEW:]),
-            "description": text_digest("description", newlines(description))}
+    integrity = {}
+    for group, fields in CONSENT_GROUPS.items():
+        data = json.dumps([value(field) for field in fields], ensure_ascii=False, separators=(",", ":"))
+        prefix = f"studio-profile-consent/1\0{group}\0".encode("utf-8")
+        integrity[group] = hashlib.sha256(prefix + data.encode("utf-8", "surrogatepass")).hexdigest()
+    for text, field in TEXT_LENGTHS.items():
+        integrity[text + "Length"] = len(value(field))
+    return integrity
 
 
 def valid_integrity(value):
-    return (isinstance(value, dict) and value.keys() == {"promptHead", "promptRest", "description"}
-            and all(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) for digest in value.values()))
+    lengths = {text + "Length" for text in TEXT_LENGTHS}
+    return (isinstance(value, dict) and value.keys() == set(CONSENT_GROUPS) | lengths
+            and all(isinstance(value[group], str) and re.fullmatch(r"[0-9a-f]{64}", value[group])
+                    for group in CONSENT_GROUPS)
+            and all(type(value[length]) is int and value[length] >= 0 for length in lengths))
 
 
-def shown_text(preview):
-    """Each free-text field's raw identity, and whether the preview displays it exactly.
+def consent_integrity(preview):
+    """The preview's consent digests and text lengths, or None if they cannot be established.
 
-    None when the preview cannot establish its raw text. Older records kept
-    no digests, so only an untruncated display without a redaction marker
-    stands for its own text.
+    A saved record without digests stands for its own values only when
+    nothing in it was redacted, truncated or emptied. Native requires a
+    non-empty prompt and description, so an empty display lost its text.
     """
-    prompt, description = preview["promptPreview"], preview["description"]
     integrity = preview.get("integrity")
-    if not valid_integrity(integrity):
-        if preview["promptTruncated"] or MARKER.search(prompt) or MARKER.search(description):
-            return None
-        integrity = text_integrity(prompt, description)
-    return {
-        "prompt": ((integrity["promptHead"], integrity["promptRest"]),
-                   text_digest("prompt-head", prompt) == integrity["promptHead"]),
-        "description": (integrity["description"],
-                        text_digest("description", description) == integrity["description"]),
-    }
+    if valid_integrity(integrity):
+        return integrity
+    values = {field: field_value(preview, field) for fields in CONSENT_GROUPS.values() for field in fields}
+    if (preview.get("safeForConsent", True) is not True or preview["promptTruncated"]
+            or not values["promptPreview"] or not values["description"]
+            or any(redacted(value) for value in values.values())):
+        return None
+    return projection_integrity(values.__getitem__)
 
 
 def valid_name(value):
@@ -429,9 +347,14 @@ def preview(native, ref, source):
         result["omittedPromptDigest"] = hashlib.sha256(raw_prompt[512:].encode("utf-8")).hexdigest()
     if not valid_preview(result, ref):
         raise ValueError("Invalid native profile preview")
-    result["integrity"] = text_integrity(raw_prompt, native["description"])
-    # A native field that the preview does not display cannot be shown on a card.
-    if (not prompt and raw_prompt) or not NATIVE_FIELDS.issuperset(native):
+    if NATIVE_FIELDS.issuperset(native):
+        # The digests cover native's values exactly as agents/show returned them.
+        projection = {**result, **policy, "promptPreview": raw_prompt, "description": native["description"]}
+        result["integrity"] = projection_integrity(projection.__getitem__)
+    else:
+        # A card cannot describe a native field that the preview does not project.
+        result["safeForConsent"] = False
+    if not prompt and raw_prompt:
         result["safeForConsent"] = False
     return safe_preview(result)
 

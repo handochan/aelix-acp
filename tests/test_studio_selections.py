@@ -622,6 +622,24 @@ class SelectionsTests(unittest.IsolatedAsyncioTestCase):
                 ])
         self.assertTrue(any(frame["method"] == "$/cancel_request" for frame in self.client_frames))
 
+    async def test_card_over_the_frame_limit_is_refused_with_the_fixed_detail(self):
+        """Fails on 15cdf66d, which returned a plain unanswered refusal for a card it never sent."""
+        self.manual = self.server.manual_approval_enabled = self.relay.manual_ready = True
+        self.confirm = True
+        self.missing_project_file("skill")
+        template = self.snapshots["skill"]["items"][0]
+        keys = [f"skill-{index}-" + "x" * 8000 for index in range(10)]
+        self.snapshots["skill"]["items"] += [{**template, "key": key, "label": key} for key in keys]
+        self.permission_outcome = CASES["project-file-consent"]["permissionOutcome"]
+        payload = {**CASES["project-file-consent"]["post"]["payload"],
+                   "changes": [{"key": key, "on": True} for key in keys],
+                   "requestId": "019aa123-0001-7000-8000-000000000099"}
+        self.assertEqual(await self.call("project-file-consent", payload=payload),
+                         MANUAL_VECTORS["undisplayableSelection"])
+        self.assertFalse([frame for frame in self.client_frames if frame["method"] == "session/request_permission"])
+        self.assertEqual([call for call in self.calls if call["type"] == "extension_ui_response"][-1],
+                         {"type": "extension_ui_response", "id": self.native_confirm["id"], "cancelled": True})
+
     async def test_unverified_host_cannot_admit_first_file_creation(self):
         self.confirm = True
         self.missing_project_file("skill")

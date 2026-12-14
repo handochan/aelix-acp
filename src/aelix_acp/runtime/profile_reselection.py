@@ -8,22 +8,12 @@ import secrets
 import uuid
 
 from . import manual_approval
-from .profile_refs import DisplayTooLarge, POLICY_FIELDS, safe_preview, shown_text, valid_preview, valid_ref
+from .profile_refs import (CONSENT_GROUPS, DisplayTooLarge, POLICY_FIELDS, TEXT_LENGTHS, consent_integrity,
+                           safe_preview, valid_preview, valid_ref)
 from ..wire.errors import ProtocolError
 
 APPROVAL_SECONDS = 45
 RESTORE_MESSAGE = "Restore the original profile, then reopen this session."
-# The card's fixed consent fields: each group reports changed or unchanged.
-# Free text is compared through raw-text digests, never through its display.
-CONSENT_GROUPS = {
-    "tools": ("tools", "builtinTools", "excludeTools"),
-    "skills": ("skills", "inheritSkills"),
-    "extensions": ("extensions", "inheritExtensions"),
-    "delegation": ("role", "agents", "outputCap", "timeoutMs"),
-    "model": ("provider", "model", "thinking"),
-    "prompt": ("promptMode", "contextFiles"),
-    "description": (),
-}
 
 
 class Stopped(ProtocolError):
@@ -160,41 +150,44 @@ def changed(recorded, candidate, original, before=None, after=None):
             "recovery": recovery(original)}
 
 
-def field_value(preview, field):
-    return preview["policy"][field] if field in POLICY_FIELDS else preview[field]
-
-
-def displayable(before, after):
-    """Whether every changed free-text field appears on the card as its raw text."""
-    (old_prompt, old_exact), (new_prompt, new_exact) = before["prompt"], after["prompt"]
-    # A change past the displayed head of the prompt is never shown.
-    if old_prompt != new_prompt and not (old_exact and new_exact and old_prompt[1] == new_prompt[1]):
-        return False
-    (old_text, old_exact), (new_text, new_exact) = before["description"], after["description"]
-    return old_text == new_text or (old_exact and new_exact)
-
-
-def consent(before, after, shown, mode):
-    """The card's fixed, enumerated consent fields. None of them carries free text."""
+def consent(before, after, old, new, mode):
+    """The card's fixed, enumerated consent fields. None of them carries profile text."""
     summary: dict[str, object] = {
         **manual_approval.permission_consent(mode),
         "approvalMode": {"before": before["approvalMode"], "after": after["approvalMode"]},
+        "scope": {"before": before["ref"]["scope"], "after": after["ref"]["scope"]},
+        **{group: "changed" if old[group] != new[group] else "unchanged" for group in CONSENT_GROUPS},
+        "characters": {text: {"before": old[text + "Length"], "after": new[text + "Length"]}
+                       for text in TEXT_LENGTHS},
     }
-    for group, fields in CONSENT_GROUPS.items():
-        changed = any(field_value(before, field) != field_value(after, field) for field in fields)
-        if group in shown[0]:
-            changed = changed or shown[0][group][0] != shown[1][group][0]
-        summary[group] = "changed" if changed else "unchanged"
     return summary
 
 
-def consent_lines(before, after, summary):
-    old, new = before["approvalMode"], after["approvalMode"]
-    approval = f"{old} (unchanged)" if old == new else f"{old} → {new}"
-    changed = [group for group in CONSENT_GROUPS if summary[group] == "changed"]
-    unchanged = [group for group in CONSENT_GROUPS if summary[group] == "unchanged"]
-    return [f"Delegation approval mode: {approval}.",
-            f"Changed: {', '.join(changed) or 'none'}. Unchanged: {', '.join(unchanged) or 'none'}."]
+def transition(label, before, after):
+    return f"{label}: {before} (unchanged)." if before == after else f"{label}: {before} → {after}."
+
+
+def card_lines(before, after, old, new, mode):
+    """The card description: lines that ACP writes, with no text taken from either profile."""
+    original, candidate = before["ref"], after["ref"]
+    changed = [group for group in CONSENT_GROUPS if old[group] != new[group]]
+    unchanged = [group for group in CONSENT_GROUPS if old[group] == new[group]]
+    lines = [
+        # D16 validates the name; native allows only lowercase ASCII, digits and hyphens.
+        f"Profile: {json.dumps(original['name'])}",
+        f"Revision: {original['revision']} → {candidate['revision']}",
+        transition("Scope", original["scope"], candidate["scope"]),
+        manual_approval.permission_line(mode),
+        transition("Delegation approval mode", before["approvalMode"], after["approvalMode"]),
+        f"Changed: {', '.join(changed) or 'none'}. Unchanged: {', '.join(unchanged) or 'none'}.",
+    ]
+    for text in TEXT_LENGTHS:
+        if text in changed:
+            lines.append(f"{text.capitalize()}: {old[text + 'Length']} → {new[text + 'Length']} characters.")
+    if not changed and before["approvalMode"] == after["approvalMode"]:
+        lines.append("Only the file changed. Its profile fields and text are the same.")
+    lines.append("Use this version of the profile?")
+    return lines
 
 
 def card_mode(operation):
@@ -213,38 +206,19 @@ async def approve(operation, before, after):
         return "cancelled"
     if not manual_approval.available(operation):
         return "unanswered"
-    shown = shown_text(before), shown_text(after)
-    if (not before.get("safeForConsent", True) or not after.get("safeForConsent", True)
-            or None in shown or not displayable(*shown)):
-        # Redaction, truncation or a hidden character could hide part of the
-        # change. Refuse rather than ask about something the card cannot show.
+    old, new = consent_integrity(before), consent_integrity(after)
+    if old is None or new is None:
+        # A native field that ACP does not project, or a record without
+        # digests whose values were redacted or truncated.
         return manual_approval.UNDISPLAYABLE
     mode = card_mode(operation)
-    original, candidate = before["ref"], after["ref"]
-    delta = differences(original, candidate, before, after)
-    summary = consent(before, after, shown, mode)
-    lines = [
-        f"{original['name']}: {before['source']} ({original['revision']})",
-        f"Candidate: {after['source']} ({candidate['revision']})",
-        manual_approval.permission_line(mode),
-        *consent_lines(before, after, summary),
-    ]
-    for field in delta:
-        # A changed omitted prompt was refused above. Line endings can still
-        # move its raw cut without changing the text.
-        if field["field"] not in {"source", "revision", "omittedPrompt"}:
-            lines.append(f"{field['field']}: {json.dumps(field['before'], ensure_ascii=False)} → "
-                         f"{json.dumps(field['after'], ensure_ascii=False)}")
-    if (before["approvalMode"] == after["approvalMode"]
-            and all(summary[group] == "unchanged" for group in CONSENT_GROUPS)):
-        lines.append("Only the file changed. Its profile fields and prompt text are the same.")
-    lines.append("Use this version of the profile?")
     params = {
         "sessionId": session.id,
         "toolCall": {"toolCallId": "profile-change-" + uuid.uuid4().hex,
                      "title": "Use the changed profile?", "kind": "read", "status": "pending",
-                     "rawInput": {"description": "\n".join(lines), "recorded": original,
-                                  "candidate": candidate, "differences": delta, "consent": summary}},
+                     "rawInput": {"description": "\n".join(card_lines(before, after, old, new, mode)),
+                                  "recorded": before["ref"], "candidate": after["ref"],
+                                  "consent": consent(before, after, old, new, mode)}},
         "options": [
             {"optionId": "allow-once", "name": "Use this profile once", "kind": "allow_once"},
             {"optionId": "reject-once", "name": "Restore the original profile", "kind": "reject_once"},
@@ -276,6 +250,8 @@ async def request_approval(operation, purpose, params, *, before_send=None):
         return "cancelled"
     except Stopped:
         return "cancelled"
+    except manual_approval.CardTooLarge:
+        return manual_approval.UNDISPLAYABLE
     except (TimeoutError, ProtocolError, OSError):
         return "unanswered"
     finally:
