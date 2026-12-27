@@ -348,11 +348,17 @@ message of the current branch. Send one durable reference in place of
 settled message. `turn` is the value the host sent as `aelix/forkHead`. ACP
 records the last stored native message of each such turn, including a cancelled
 or failed one. A turn that stored no message, such as `/compact`, has no point.
+Two kinds of message have no turn reference and need the entry form: the reply
+of a notice turn, which runs through `children/notices`, and every message a
+child inherited. An inherited message keeps its `entryId`. Send it with the
+child's own `nativeSessionId`.
 
-The child holds the parent's path up to the next message after that entry, as the
-terminal client's fork does. A compaction or model change recorded in between
-stays, and tool results stay with their calls. A cut at the last message is
-therefore the same as a HEAD fork. An entry's ancestry never changes, so
+The child holds the parent's path up to the next entry that tells the model
+something new: a message, a background job's notice, or the summary of another
+branch. The copy therefore never knows more than the chosen message did. A
+compaction or model change recorded in between stays, and tool results stay with
+their calls. A cut at the last message is the same as a HEAD fork unless such a
+notice or summary follows it. An entry's ancestry never changes, so
 the parent can advance in Studio or in the CLI without invalidating the
 reference, and no digest is compared. The writer rules above still apply. If the
 entry is unknown, belongs to another native session, or left the current branch,

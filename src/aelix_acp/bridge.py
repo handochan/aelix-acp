@@ -74,20 +74,21 @@ def compatible_fork_peer(marker):
 def cut_after(path, entry_id):
     """The last entry a fork at the message `entry_id` copies, or None if it is not on `path`.
 
-    The cut is right before the next message, as in the terminal client's fork:
-    a compaction or a model change recorded in between stays. Tool results stay
-    with their calls.
+    The cut is right before the next entry that tells the model something new:
+    a message, a job notice (`custom_message`) or the summary of another branch.
+    A compaction or a model change recorded in between stays, and tool results
+    stay with their calls.
     """
     cut = None
     for entry in path:
-        role = entry.message.role if entry.type == "message" else None
         if cut is None:
-            if role is not None and entry.id == entry_id:
+            if entry.type == "message" and entry.id == entry_id:
                 cut = entry.id
-        elif role in (None, "toolResult"):
-            cut = entry.id
-        else:
+        elif (entry.type in ("custom_message", "branch_summary")
+              or entry.type == "message" and entry.message.role != "toolResult"):
             break
+        else:
+            cut = entry.id
     return cut
 
 

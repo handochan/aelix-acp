@@ -1,5 +1,6 @@
 """Forks at an earlier native entry, against the pinned native release."""
 import json
+from types import SimpleNamespace
 import unittest
 
 from native_support import EXECUTABLE, NativeSessions
@@ -24,6 +25,23 @@ class ForkPointRequestTests(unittest.TestCase):
             self.assertEqual(error.exception.code, -32602)
 
 
+    @unittest.skipUnless(EXECUTABLE, "The cut runs inside the pinned native release")
+    def test_the_cut_ends_before_anything_new_for_the_model(self):
+        from aelix_acp.bridge import cut_after
+
+        def entry(identifier, kind, role=None):
+            return SimpleNamespace(id=identifier, type=kind, message=SimpleNamespace(role=role))
+
+        reply = entry("reply", "message", "assistant")
+        for kind in ("model_change", "thinking_level_change", "compaction", "custom", "label"):
+            self.assertEqual(cut_after([reply, entry("next", kind)], "reply"), "next", kind)
+        self.assertEqual(cut_after([reply, entry("next", "message", "toolResult")], "reply"), "next")
+        for kind, role in (("custom_message", None), ("branch_summary", None), ("message", "user"), ("message", "assistant")):
+            path = [reply, entry("setting", "model_change"), entry("next", kind, role), entry("last", "compaction")]
+            self.assertEqual(cut_after(path, "reply"), "setting", (kind, role))
+        self.assertIsNone(cut_after([entry("reply", "custom")], "reply"))
+
+
 @unittest.skipUnless(EXECUTABLE, "Set AELIX_ACP_TEST_AELIX to a runtime-control-v1 Aelix executable")
 class NativeForkPointTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
     def stored(self, role):
@@ -41,6 +59,9 @@ class NativeForkPointTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
             await self.fork(session_id, point)
         error = json.loads(str(error.exception))
         self.assertEqual((error["code"], error["data"]["kind"]), (FORK_HEAD_CHANGED, "fork_point_unavailable"))
+
+    def measurement(self, session_id):
+        return json.loads(self.row("SELECT value FROM preferences WHERE session_id=?", session_id)[0]).get("lastContextMeasurement")
 
     async def test_fork_at_an_earlier_reply_keeps_only_the_path_through_it(self):
         self.assertEqual(self.client.initialize_result["agentCapabilities"]["sessionCapabilities"]["fork"],
@@ -114,6 +135,31 @@ class NativeForkPointTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
             await self.prompt(child, "자식 질문")
             self.assertEqual(self.model_requests[-1]["model"], "two")
 
+    async def test_only_a_turn_that_stored_a_message_has_a_reference(self):
+        parent = await self.new_session()
+        await self.prompt(parent, "첫 질문", **{"aelix/forkHead": "first"})
+        await self.prompt(parent, "/compact", **{"aelix/forkHead": "compact"})
+        with self.assertRaises(RuntimeError):
+            await self.prompt(parent, "REFUSE", **{"aelix/forkHead": "failed"})
+        await self.prompt(parent, "다음 질문", **{"aelix/forkHead": "next"})
+        await self.refused(parent, {"turn": "compact"})
+        failed = self.native_texts(self.native_file(await self.fork(parent, {"turn": "failed"})))
+        self.assertEqual([text for role, text in failed if role == "user"], ["첫 질문", "REFUSE"])
+
+        # A reference belongs to the ACP session whose turn it names.
+        other = await self.new_session()
+        await self.prompt(other, "다른 세션", **{"aelix/forkHead": "first"})
+        child = await self.fork(parent, {"turn": "first"})
+        for session, question in ((child, "첫 질문"), (await self.fork(other, {"turn": "first"}), "다른 세션")):
+            self.assertEqual(self.native_texts(self.native_file(session))[0], ("user", question))
+        await self.refused(child, {"turn": "first"})
+
+        # The parent measured a longer context than this child has. A HEAD fork has the same.
+        self.assertIsNotNone(self.measurement(parent))
+        self.assertIsNone(self.measurement(child))
+        whole = await self.client.request("session/fork", self.open_params(parent, **{"aelix/expectedHead": "next"}), timeout=120)
+        self.assertEqual(self.measurement(whole["sessionId"]), self.measurement(parent))
+
     async def test_a_point_off_the_current_branch_leaves_no_child(self):
         parent = await self.new_session()
         await self.prompt(parent, "남는 질문", **{"aelix/forkHead": "kept"})
@@ -128,8 +174,9 @@ class NativeForkPointTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
                                      "timestamp": "2026-12-27T00:00:00.000Z"}) + "\n")
         before = source.read_bytes()
         self.client = await self.connect()
+        setting = next(entry for entry in self.native_entries(source)[1:] if entry["type"] != "message")
         for point in (rewound, {"turn": "rewound"}, {"turn": "unknown"}, {**kept, "entryId": "00000000"},
-                      {**kept, "nativeSessionId": "another-session"}):
+                      {**kept, "entryId": setting["id"]}, {**kept, "nativeSessionId": "another-session"}):
             with self.subTest(point=point):
                 await self.refused(parent, point)
         self.assertEqual(list(source.parent.glob("*.jsonl")), [source])

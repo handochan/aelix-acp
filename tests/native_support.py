@@ -46,7 +46,7 @@ class NativeSessions:
         return client
 
     async def model(self, reader, writer):
-        """Echo the last user text. USE_TOOL asks for one `read` call first."""
+        """Echo the last user text. USE_TOOL asks for one `read` call first, REFUSE is an error."""
         with contextlib.suppress(ConnectionError, asyncio.IncompleteReadError):
             header = (await reader.readuntil(b"\r\n\r\n")).decode()
             length = next(line.partition(":")[2] for line in header.split("\r\n")
@@ -62,10 +62,13 @@ class NativeSessions:
             elif last["role"] == "tool":
                 delta["content"] = "REPLY after the tool"
             frames = [{"index": 0, "delta": delta, "finish_reason": None}, {"index": 0, "delta": {}, "finish_reason": stop}]
+            usage = {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12}
             body = "".join("data: " + json.dumps({"id": "fixture", "object": "chat.completion.chunk", "created": 0,
-                                                  "model": "one", "choices": [frame]}) + "\n\n" for frame in frames)
+                                                  "model": "one", "choices": [frame], "usage": usage}) + "\n\n" for frame in frames)
             body = (body + "data: [DONE]\n\n").encode()
-            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n"
+            refused = last["role"] == "user" and "REFUSE" in str(last["content"])
+            writer.write(b"HTTP/1.1 " + (b"400 Bad Request" if refused else b"200 OK")
+                         + b"\r\nContent-Type: text/event-stream\r\nConnection: close\r\n"
                          + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
             await writer.drain()
         writer.close()
