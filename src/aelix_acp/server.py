@@ -30,6 +30,7 @@ from .runtime.controls import MODE_IDS
 from .runtime.resource_identifiers import public_text_fields
 from .runtime.studio_resources import SELECTION_MUTATIONS
 from .runtime.studio_selections import SelectionTargetIO
+from .runtime import child_relay
 from .runtime import managed_extensions
 from .runtime.subagents import META_KEY as SUBAGENTS_META
 from .stdio import StdinReader, offer_stderr, write_diagnostic
@@ -78,6 +79,7 @@ class Server:
         self.selection_target_io = SelectionTargetIO()
         self.initialized = False
         self.relay_enabled = False
+        self.relay_ad = None  # This connection's handshake lists, the upper bound of every open reply.
         self.manual_approval_enabled = False
         self.host_bytes = None
         # Populate only with exact provider/model/API/endpoint routes that pass
@@ -86,6 +88,7 @@ class Server:
         self.active_request_ids = set()
         self.sessions = {}
         self.pending_stop_sessions = {}
+        self.restarting = {}  # Sessions replacing their worker under the binding they keep.
         self.starting_ids = set()
         self.pending = {}
         self.manual_requests = {}
@@ -551,7 +554,7 @@ class Server:
                 raise
             finally:
                 self.starting_ids.discard(identifier)
-        return session_relay.bind_session(session, result, binding_id)
+        return child_relay.bind_session(session, result, binding_id)
 
     async def close_session(self, session):
         # Defense in depth: normal dispatch acquires the activity lease first
@@ -572,6 +575,8 @@ class Server:
             resource = method.removeprefix(session_relay.METHOD_PREFIX)
             return await self.relay_request(handler, params, response_id=response_id,
                                             manual=resource in manual_approval.LIVE_METHODS)
+        if child_relay.negotiated(self) and (handler := child_relay.REQUESTS.get(method)):
+            return await self.child_request(handler, params, response_id)
         if handler := session_relay.REQUESTS.get(method):
             return await self.relay_request(handler, params)
         if self.host_bytes is not None and (handler := session_relay.IMAGE_REQUESTS.get(method)):
@@ -599,6 +604,8 @@ class Server:
                     binding = resources.binding()
                     if replacement is not None and binding is not None and replacement != binding:
                         resources.retire_replaced_approval(replacement)
+                        if child_relay.negotiated(self):
+                            candidate.void_questions(lambda _key: True)
                     else:
                         resources.retire_pre_dispatch_writes()
             if (live is not None and method == "_aelix/manage" and params.get("action") == "resources/reload"
@@ -663,6 +670,24 @@ class Server:
             kwargs["manual_operation"] = manual_approval.live_operation(params.get("_meta"))
         return await handler(relay, params["payload"], **kwargs)
 
+    async def child_request(self, handler, params, response_id):
+        """One S3 request, in the binding the open reply granted it to (ACP #66).
+
+        Outside the activity lease and mutation_lock, as the direct children actions
+        are. A binding whose worker is being replaced is still the caller's, so its
+        handlers answer for it.
+        """
+        session_relay.require_fields(params, {"sessionId", "bindingId", "payload"})
+        session_id = require_string(params["sessionId"], "sessionId")
+        binding_id = require_string(params["bindingId"], "bindingId")
+        session = self.sessions.get(session_id) or self.restarting.get(session_id)
+        relay = session.input_relay if session is not None else None
+        if (relay is None or relay.binding_id != binding_id or relay.children is None
+                or not relay.children.announced or session.studio_resources.retired_binding == binding_id):
+            raise child_relay.scope_denied()
+        session_relay.validate_response_id(response_id)
+        return await handler(relay.children, params["payload"], response_id=response_id)
+
     async def intervene(self, params):
         session_id = require_string(params.get("sessionId"), "sessionId")
         arguments = require_object(params.get("arguments", {}), "arguments")
@@ -690,6 +715,7 @@ class Server:
             self.client_capabilities = capabilities
             relay_ad = session_relay.advertisement(capabilities)
             self.relay_enabled = relay_ad is not None
+            relay_ad = self.relay_ad = child_relay.advertise(relay_ad, capabilities)
             self.manual_approval_enabled = self.relay_enabled and manual_approval.offered(capabilities)
             if self.relay_enabled and host_bytes.offered(capabilities):
                 self.host_bytes = host_bytes.HostBytes(self)
@@ -787,7 +813,7 @@ class Server:
                 result["_meta"][transcript.META] = session.load_display_frames
             else:
                 session.load_display_frames = None
-            return session_relay.bind_session(session, result, binding_id)
+            return child_relay.bind_session(session, result, binding_id)
         if method == "session/close":
             return await self.close_session(self.session(params))
         if method == "session/delete":
@@ -990,7 +1016,8 @@ class Server:
             if request_id is None and (method in {"initialize", "session/load", "session/prompt"}
                                        or method.startswith(session_relay.METHOD_PREFIX)):
                 return  # These methods are requests and require a correlated reply.
-            kwargs = {"response_id": request_id} if method in session_relay.RESOURCE_REQUESTS else {}
+            kwargs = ({"response_id": request_id}
+                      if method in session_relay.RESOURCE_REQUESTS or method in child_relay.REQUESTS else {})
             result = await self.dispatch(method, message.get("params") or {}, **kwargs)
             if request_id is not None:
                 response = {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -1001,7 +1028,9 @@ class Server:
                     session = self.sessions.get(result.get("sessionId") or message.get("params", {}).get("sessionId"))
                 resources = getattr(session, "studio_resources", None)
                 restore_operation = getattr(resources, "restore_operation", None)
-                relay = session.input_relay if session is not None and self.manual_approval_enabled else None
+                relay = session.input_relay if session is not None else None
+                if relay is not None and not self.manual_approval_enabled and relay.children is None:
+                    relay = None
                 if restore_operation is None and relay is None:
                     await self.send(response)
                 else:
@@ -1012,6 +1041,8 @@ class Server:
                             resources.starting_binding = None
                         if relay is not None and session is not None and session.input_relay is relay:
                             relay.manual_ready = True
+                            if relay.children is not None:
+                                relay.children.announce()
 
                     try:
                         await self.send(response, before_send=admit_binding)
@@ -1042,6 +1073,8 @@ class Server:
                 if (method == "_aelix/manage" and isinstance(params, dict) and params.get("action") in (
                         "resources/list", "tools/set_active", "agents/show", "mcp/status", "mcp/configure")):
                     error = public_text_fields(error, "message")
+                if method in child_relay.REQUESTS:
+                    error = child_relay.error_fields(error["code"])  # Never native's text.
                 await self.send({"jsonrpc": "2.0", "id": request_id, "error": error})
             else:
                 detail = type(exc).__name__ if self.host_bytes else str(exc)
