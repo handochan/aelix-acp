@@ -9,6 +9,7 @@ from time import perf_counter
 from types import SimpleNamespace
 
 from aelix_acp import image_policy
+from aelix_acp.runtime.child_hub import ChildHub
 from aelix_acp.session import Session
 
 
@@ -42,7 +43,8 @@ async def measure(count):
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
     )
-    worker = SimpleNamespace(proc=proc, pending={}, interventions={}, rpc_closed=False, turn_active=False)
+    worker = SimpleNamespace(proc=proc, pending={}, interventions={}, rpc_closed=False, turn_active=False,
+                             child_hub=ChildHub(), child_lists=set())
     image = {"type": "image", "mimeType": "image/png"}
     # Keep each encoded block within the file limit while approaching 8 MiB.
     encoded = "A" * (4 * ((image_policy.MAX_SUBMISSION_BYTES // 2) // 3) - 512)
