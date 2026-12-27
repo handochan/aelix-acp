@@ -15,6 +15,7 @@ beta.2 Preview 내부 검증 빌드는 ACP `117cf6c9d536c4aa98b1f3a6481c12464584
 | 기능 | 어댑터·본체 구현 | Studio 연결 |
 |---|---|---|
 | 세션 생성·목록·복구·분기·종료 | native session + SQLite 이력·설정·요청 기록 | 표준 ACP, 분기 전환은 client action |
+| CLI에서 만든 세션 | native 세션 폴더를 읽어 목록으로 제공하고 같은 파일에서 이어 씀 | `session/list`의 `aelix/nativeSessions` |
 | 모델·추론·권한 변경 | native setter, 모델별 추론 수준, 실행 전 승인 | `configOptions`, legacy modes/models |
 | 텍스트·추론·도구·이미지 입력 | 스트리밍, 실패·취소, 파일 위치 | 표준 ACP |
 | 서브에이전트 진행 | native `aelix_subagent`·`aelix_child` → 부모 `agent` 도구 호출의 `tool_call_update` + `_meta` (`lastText`·`stuck`·`wrappingUp`·`currentTool`·`end` 포함). `aelix/nestedToolCalls`를 선언한 클라이언트에는 자식의 도구 호출도 `"<자식 id>:<호출 id>"` 도구 호출로(`session/load` 재생도 선언한 클라이언트에만) | 표준 ACP (기존 도구 카드), 중첩은 선택 |
