@@ -37,7 +37,7 @@ from .wire.transport import decode_frame, encode_frame, ErrorReplies, InvalidFra
 from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
-from .runtime import (forks, host_bytes, manual_approval, native_history, profile_reselection, session_lock,
+from .runtime import (forks, host_bytes, image_inputs, manual_approval, native_history, profile_reselection, session_lock,
                       session_relay, transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
 
@@ -399,7 +399,7 @@ class Server:
                 raise native_history.unavailable() from None
         return updates
 
-    def native_message_updates(self, session, message, *, canonical=False):
+    def native_message_updates(self, session, message, *, canonical=False, position=None):
         role = message.get("role")
         if role not in ("user", "assistant", "toolResult"):
             return  # Harness-only messages aren't transcript rows.
@@ -411,7 +411,10 @@ class Server:
             return
         kind = "user_message_chunk" if role == "user" else "agent_message_chunk"
         has_text = False
-        for block in native_history.content_blocks(message):
+        blocks, marker = native_history.content_blocks(message), None
+        if canonical and session.private_host and (shown := image_inputs.visible(message, position or {})) is not None:
+            blocks, marker = shown
+        for block in blocks:
             block_type = block.get("type")
             if role == "assistant" and block_type == "toolCall":
                 call_id = native_history.tool_identity(block.get("tool_call_id") or block.get("id"))
@@ -442,6 +445,8 @@ class Server:
                     for offset in range(0, len(text), native_history.TEXT_CHUNK):
                         yield {"sessionUpdate": kind,
                                "content": native_history.text_block(text[offset:offset + native_history.TEXT_CHUNK])}
+        if marker is not None:
+            yield {"sessionUpdate": kind, "content": native_history.text_block("\n\n" + marker if blocks else marker)}
 
     async def replay_history(self, session):
         await session.live_history.flush()
@@ -450,7 +455,8 @@ class Server:
         nesting = session.declares(NESTED_TOOL_CALLS)
         if session.transcript_enabled():
             snapshot = await transcript.read(
-                session.rpc, lambda message: self.native_message_updates(session, message, canonical=True))
+                session.rpc, lambda message, position: self.native_message_updates(
+                    session, message, canonical=True, position=position))
             session.require_live_worker()
             async for update in transcript.reconcile(snapshot, recorded, session_id=session.id, nesting=nesting):
                 if session.private_host:
@@ -814,6 +820,7 @@ class Server:
                         db.execute("DELETE FROM events WHERE session_id=?", (session_id,))
                         db.execute("DELETE FROM recovered_history WHERE session_id=?", (session_id,))
                         db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
+                        db.execute("DELETE FROM image_inputs WHERE session_id=?", (session_id,))
 
                     await write_store(self.args.state_dir, delete_records)
                     if live is not None and self.sessions.get(session_id) is live:

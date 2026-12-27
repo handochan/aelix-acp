@@ -25,12 +25,13 @@ CAPTION_VERSION = 1
 PLACEHOLDER = "[Earlier image omitted from this request due to the image limit.]"
 # Pinned RPC only carries mimeType/data. The message_end reducer moves this
 # transport tag to source, which the native history codec round-trips.
-RUNNING_IMAGE_WIRE_PREFIX = "aelix-acp:running-image:v1,"
-RUNNING_IMAGE_SOURCE = "aelix-acp:running-image:v1"
-HISTORY_IMAGE_MARKER = re.compile(
-    rb'"source"\s*:\s*"' + re.escape(RUNNING_IMAGE_SOURCE.encode("ascii")) + rb'"|'
-    rb'"data"\s*:\s*"' + re.escape(RUNNING_IMAGE_WIRE_PREFIX.encode("ascii"))
+# v1 only said "queued during a run". v2 also names the request and says whether
+# ACP wrote the text, so a stored message can be matched to its submission.
+RUNNING_IMAGE_TAG = re.compile(
+    r"aelix-acp:running-image:(?:v1|v2;(?P<request>[0-9a-f]{32});(?P<caption>[01]))"
 )
+RUNNING_REQUEST_TAG = re.compile(rb"aelix-acp:running-image:v2;([0-9a-f]{32});[01]")
+HISTORY_IMAGE_MARKER = re.compile(rb'"(?:source|data)"\s*:\s*"aelix-acp:running-image:v[12][;,"]')
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 JPEG_SOF = {0xC0, 0xC1, 0xC2}
 MAX_HEADER = 256 * 1024
@@ -151,6 +152,13 @@ def inspect_image(raw, *, max_side=MAX_SIDE):
     return mime
 
 
+def image_size(raw):
+    """Width and height of an image `inspect_image` accepts, from its first MAX_HEADER bytes or more."""
+    if raw.startswith(PNG_SIGNATURE) and len(raw) >= 24:
+        return struct.unpack_from(">II", raw, 16)
+    return jpeg_dimensions(raw)
+
+
 def model_fields(model):
     if isinstance(model, dict):
         return (
@@ -221,19 +229,30 @@ def has_running_image(path):
     return False
 
 
-def is_running_image(block):
-    return block.source == RUNNING_IMAGE_SOURCE or block.data.startswith(RUNNING_IMAGE_WIRE_PREFIX)
+def running_image_tag(request, caption):
+    """The provenance one queued image carries: its request's 32 hex digits, and who wrote its text."""
+    return f"aelix-acp:running-image:v2;{request};{int(caption)}"
+
+
+def split_running_image(source, data):
+    """An image block's provenance tag and its pixels, before or after the message_end reducer."""
+    if RUNNING_IMAGE_TAG.fullmatch(source):
+        return source, data
+    tag = RUNNING_IMAGE_TAG.match(data)
+    if tag is not None and data.startswith(",", tag.end()):
+        return tag[0], data[tag.end() + 1 :]
+    return None, data
 
 
 def preserve_image_origin(message, image_type):
     if message.role != "user":
         return None
-    content = [
-        replace(block, source=RUNNING_IMAGE_SOURCE, data=block.data.removeprefix(RUNNING_IMAGE_WIRE_PREFIX))
-        if isinstance(block, image_type) and block.data.startswith(RUNNING_IMAGE_WIRE_PREFIX)
-        else block
-        for block in message.content
-    ]
+    content = list(message.content)
+    for index, block in enumerate(content):
+        if isinstance(block, image_type):
+            tag, data = split_running_image(block.source, block.data)
+            if tag is not None and tag != block.source:
+                content[index] = replace(block, source=tag, data=data)
     return replace(message, content=content) if content != message.content else None
 
 
@@ -251,16 +270,16 @@ def project_images(original, budget, image_type, text_type):
             block = message.content[ci]
             if not isinstance(block, image_type):
                 continue
-            if budget is None and not is_running_image(block):
+            tag, data = split_running_image(block.source, block.data)
+            if budget is None and tag is None:
                 continue
-            tagged = block.data.startswith(RUNNING_IMAGE_WIRE_PREFIX)
             if cutoff is None:
                 if kept.total() == budget["count"]:
                     cutoff = "image_count"
                 else:
                     try:
                         item = decode_image(
-                            block.data.removeprefix(RUNNING_IMAGE_WIRE_PREFIX) or block.source,
+                            data or block.source,
                             block.mime_type,
                             limit=budget["imageBytes"],
                             max_side=budget["sidePixels"],
@@ -273,14 +292,10 @@ def project_images(original, budget, image_type, text_type):
                         if total + item[2] <= budget["rawBytes"]:
                             kept[item] += 1
                             total += item[2]
-                            if tagged:
+                            if tag is not None and tag != block.source:
                                 if content is None:
                                     content = list(message.content)
-                                content[ci] = replace(
-                                    block,
-                                    source=RUNNING_IMAGE_SOURCE,
-                                    data=block.data.removeprefix(RUNNING_IMAGE_WIRE_PREFIX),
-                                )
+                                content[ci] = replace(block, source=tag, data=data)
                             continue
                         cutoff = "raw_bytes"
             if content is None:

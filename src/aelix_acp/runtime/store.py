@@ -40,6 +40,10 @@ def open_store(directory: str) -> sqlite3.Connection:
         db.execute("ALTER TABLE turns ADD COLUMN fingerprint TEXT")
     db.execute("CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, value TEXT NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS events_session ON events(session_id,sequence)")
+    db.execute("CREATE TABLE IF NOT EXISTS image_inputs (session_id TEXT NOT NULL, request_id TEXT NOT NULL, mode TEXT NOT NULL, "
+               "turn_id TEXT NOT NULL, image_count INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT, "
+               "accepted INTEGER NOT NULL, caption INTEGER, images TEXT NOT NULL, dismissed INTEGER NOT NULL, "
+               "PRIMARY KEY(session_id,request_id))")
     db.execute("""CREATE TABLE IF NOT EXISTS recovered_history (
         session_id TEXT NOT NULL, position INTEGER NOT NULL, value TEXT,
         PRIMARY KEY(session_id,position)) WITHOUT ROWID""")

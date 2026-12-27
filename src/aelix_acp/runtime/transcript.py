@@ -170,7 +170,7 @@ async def _scan(rpc, project):
                 role = message.get("role")
                 if role not in ROLES or "unavailable" in entry:
                     raise native_history.InvalidHistory
-                projected = iter(project(message))
+                projected = iter(project(message, coordinates))
             elif entry.get("unavailable") == "unencodable" and entry.get("role") in ROLES and "message" not in entry:
                 role, projected = entry["role"], iter(())
             else:
