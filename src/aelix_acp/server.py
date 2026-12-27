@@ -38,7 +38,7 @@ from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
 from .runtime import (forks, host_bytes, manual_approval, native_history, native_sessions, profile_reselection,
-                      session_lock, session_relay, transcript)
+                      session_instructions, session_lock, session_relay, transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
 
 from .session import CONCURRENT_CONTROLS, LONG_CONTROLS, Session, text_content, tool_call
@@ -482,11 +482,13 @@ class Server:
         if not isinstance(mcp, list):
             raise ProtocolError("mcpServers must be an array")
         if any(key in params for key in ("entryId", "lastTurnId", "anchor")):
-            raise ProtocolError("Only HEAD forks are supported")
+            raise ProtocolError("An earlier fork point must be given in _meta")
         metadata = require_object(params.get("_meta") or {}, "_meta")
         binding_id = session_relay.open_binding(metadata) if self.relay_enabled else None
-        expected_head = metadata.get("aelix/expectedHead")
-        if not isinstance(expected_head, str) or not expected_head or len(expected_head) > 128:
+        point = forks.requested_point(metadata)
+        expected_head = metadata.get(forks.EXPECTED_HEAD)
+        if point is None and (not isinstance(expected_head, str) or not expected_head
+                              or len(expected_head) > forks.MAX_REFERENCE):
             raise fork_head_changed()
         row = self.db.execute("SELECT cwd,profile,file FROM sessions WHERE id=?", (parent,)).fetchone()
         if not row or row[:2] != (cwd, self.args.profile) or not Path(cwd).is_dir():
@@ -502,10 +504,17 @@ class Server:
         session = Session(self, identifier, cwd)
         session.studio_resources.starting_binding = binding_id
         session.client_mcp = mcp
+        session.instructions = session_instructions.requested(metadata)
         preferences = load_preferences(self.db, parent)
         head = preferences.pop("forkHead", None)
-        if not isinstance(head, dict) or head.get("id") != expected_head or not isinstance(head.get("sha256"), str):
+        if point is not None:
+            cut = {"point": forks.resolve_point(self.db, parent, point)}
+            # The parent measured its current head, which can be beyond this cut.
+            preferences.pop("lastContextMeasurement", None)
+        elif not isinstance(head, dict) or head.get("id") != expected_head or not isinstance(head.get("sha256"), str):
             raise fork_head_changed()
+        else:
+            cut = {"expectedSha256": head["sha256"]}
         saved_mode = legacy_permission_mode(self.db, parent)
         if saved_mode is not None:
             preferences.setdefault("permission_mode", saved_mode)
@@ -525,8 +534,7 @@ class Server:
                 draft = await write_store(self.args.state_dir, forks.reserve, self.args.state_dir,
                                           identifier, parent, filename)
                 async with session.publication_lock:
-                    await session.start(fork_source={**draft, "file": filename, "peer": peer, "sessionId": parent,
-                                                     "expectedSha256": head["sha256"]},
+                    await session.start(fork_source={**draft, **cut, "file": filename, "peer": peer, "sessionId": parent},
                                         fork_preferences=preferences)
                     await session.commands()
                     result = {"sessionId": identifier, **session.selectors()}
@@ -712,13 +720,14 @@ class Server:
                                           "mcpCapabilities": {"http": True, "sse": True},
                                           "sessionCapabilities": {"list": {"_meta": {native_sessions.META: 1}},
                                                                   "delete": {}, "close": {},
-                                                                  "fork": {"_meta": {"aelix/expectedHead": 1}}},
+                                                                  "fork": {"_meta": {forks.EXPECTED_HEAD: 1, forks.POINT: 1}}},
                                           "_meta": {SUBAGENTS_META: {"version": 1, "on": "tool_call_update"},
                                                     **({session_relay.META_KEY: relay_ad} if relay_ad else {}),
                                                     **({manual_approval.META_KEY: manual_approval.VERSION}
                                                        if self.manual_approval_enabled else {}),
                                                     **({host_bytes.META_KEY: {"version": 1}} if self.host_bytes else {}),
                                                     transcript.META: transcript.VERSION,
+                                                    session_instructions.META: session_instructions.VERSION,
                                                     "aelix/errors": {"sessionLocked": SESSION_LOCKED, "turnFailedAfterDispatch": TURN_FAILED_AFTER_DISPATCH}}},
                     "_meta": {"aelix/control": {"version": 1, "methods": ["_aelix/capabilities", "_aelix/manage"],
                               "clientActionCapability": "aelix/clientActions"},
@@ -731,6 +740,7 @@ class Server:
             cwd = str(Path(require_string(params.get("cwd"), "cwd")).expanduser().resolve())
             if not isinstance(params.get("mcpServers", []), list):
                 raise ProtocolError("mcpServers must be an array")
+            instructions = session_instructions.requested(params.get("_meta"))
             if not Path(cwd).is_dir():
                 raise ProtocolError("Session cwd must be an existing directory")
             session_file = None
@@ -763,6 +773,7 @@ class Server:
                                   initial_mode=getattr(self.args, "permission_mode", "default") if method == "session/new" else None)
                 session.index_snapshot = index_snapshot
                 session.client_mcp = params.get("mcpServers", [])
+                session.instructions = instructions
                 if method == "session/load":
                     self.pending_stop_sessions[session_id] = session
                     session.studio_resources.opening_load = True
@@ -828,6 +839,7 @@ class Server:
                         db.execute("DELETE FROM events WHERE session_id=?", (session_id,))
                         db.execute("DELETE FROM recovered_history WHERE session_id=?", (session_id,))
                         db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
+                        db.execute("DELETE FROM fork_points WHERE session_id=?", (session_id,))
 
                     await write_store(self.args.state_dir, delete_records)
                     if live is not None and self.sessions.get(session_id) is live:

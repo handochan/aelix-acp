@@ -64,6 +64,12 @@ def fork_head_changed() -> ProtocolError:
                          {"kind": "fork_head_changed", "retryable": False})
 
 
+def fork_point_unavailable() -> ProtocolError:
+    """The requested entry is unknown or no longer on the parent's current branch."""
+    return ProtocolError("The native fork point is not on the session's current branch", FORK_HEAD_CHANGED,
+                         {"kind": "fork_point_unavailable", "retryable": False})
+
+
 def model_selection_required(available: int) -> ProtocolError:
     """Model input while native has no current model, refused before native receives it.
 

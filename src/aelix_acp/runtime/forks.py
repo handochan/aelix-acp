@@ -1,4 +1,4 @@
-"""Track the one native file a HEAD fork may publish before ACP binding."""
+"""Fork points, and the one native file a fork may publish before ACP binding."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -8,7 +8,44 @@ from pathlib import Path
 import uuid
 
 from .leases import acquire, acquire_file, lease_path
-from ..wire.errors import ProtocolError, SESSION_LOCKED
+from ..wire.errors import ProtocolError, SESSION_LOCKED, fork_point_unavailable, require_object
+
+EXPECTED_HEAD = "aelix/expectedHead"
+POINT = "aelix/forkPoint"
+MAX_REFERENCE = 128
+
+
+def requested_point(metadata):
+    """The settled position a client wants to fork at, or None for a HEAD fork.
+
+    A native entry never changes its ancestry, so this reference stays exact
+    after the parent advances. HEAD forks need the digest of the whole file.
+    """
+    if POINT not in metadata:
+        return None
+    point = require_object(metadata[POINT], POINT)
+    fields = {"turn"} if "turn" in point else {"nativeSessionId", "entryId"}
+    if (EXPECTED_HEAD in metadata or set(point) != fields
+            or any(not isinstance(value, str) or not 0 < len(value) <= MAX_REFERENCE for value in point.values())):
+        raise ProtocolError("Invalid native fork point")
+    return point
+
+
+def save_point(db, session_id, turn, entry):
+    with db:
+        db.execute("INSERT OR REPLACE INTO fork_points VALUES(?,?,?,?)",
+                   (session_id, turn, entry["nativeSessionId"], entry["entryId"]))
+
+
+def resolve_point(db, session_id, point):
+    """Turn a client's turn reference into the native entry that ended it."""
+    if "turn" not in point:
+        return point
+    row = db.execute("SELECT native_id,entry_id FROM fork_points WHERE session_id=? AND turn=?",
+                     (session_id, point["turn"])).fetchone()
+    if row is None:
+        raise fork_point_unavailable()
+    return {"nativeSessionId": row[0], "entryId": row[1]}
 
 
 def receipt_path(state_dir, session_id):

@@ -34,6 +34,9 @@ def open_store(directory: str) -> sqlite3.Connection:
     db.execute("PRAGMA synchronous=FULL")
     db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, cwd TEXT, profile TEXT, file TEXT, title TEXT, updated INTEGER)")
     db.execute("CREATE TABLE IF NOT EXISTS pending_forks (session_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, native_id TEXT NOT NULL, file TEXT NOT NULL)")
+    db.execute("""CREATE TABLE IF NOT EXISTS fork_points (
+        session_id TEXT NOT NULL, turn TEXT NOT NULL, native_id TEXT NOT NULL, entry_id TEXT NOT NULL,
+        PRIMARY KEY(session_id,turn)) WITHOUT ROWID""")
     db.execute("""CREATE TABLE IF NOT EXISTS native_sessions (
         id TEXT PRIMARY KEY, file TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, updated INTEGER NOT NULL,
         stamp TEXT NOT NULL, offered INTEGER NOT NULL) WITHOUT ROWID""")
