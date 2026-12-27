@@ -19,6 +19,8 @@ import uuid
 from . import session_relay
 from .child_activity import ChildActivity
 from .child_hub import MAX_NAME, STATES, UNKNOWN_CHILD, native_methods, sequence, valid_row
+from .child_wake import ChildWake
+from .leases import acquire as acquire_lease
 from .session_relay import (MAX_RELAY_FRAME, METHOD_PREFIX, SCOPE_DENIED, ListPage, fits_resource_reply,
                             request_key, require_fields)
 from .studio_resources import refusal
@@ -30,7 +32,9 @@ EVENTS = METHOD_PREFIX + "children/events"
 STEER = METHOD_PREFIX + "children/steer"
 WRAP_UP = METHOD_PREFIX + "children/wrap-up"
 STOP = METHOD_PREFIX + "children/stop"
+NOTICES = METHOD_PREFIX + "children/notices"
 ACTIVITY = METHOD_PREFIX + "children/activity"
+NOTICE = METHOD_PREFIX + "children/notice"
 
 WRITES = frozenset({STEER, WRAP_UP, STOP})
 # The writes whose target fence is demonstrated (child_hub.py). A write that is not here is
@@ -40,6 +44,9 @@ STEER_MODES = ("steer", "follow_up")
 MAX_STEER = 100_000  # Native's bound, in characters.
 # Native answers a wrap-up within two inbox rounds of 5 + 30 s, a steer within one and a stop within 10 s.
 WRITE_SECONDS = 90
+# Why native ran no notice turn. v0.1.1 cannot say busy here: its gate refuses the line first.
+NOTICE_REASONS = (None, "nothing", "held", "disposed", "refused", "busy")
+NOTICE_COUNTS = ("placed", "placedInTurn", "remaining")
 
 # A page is cut by bytes. This also bounds the rows of one reply.
 MAX_PAGE_ROWS = 256
@@ -147,6 +154,18 @@ def stopped(answer):
     return completed({"state": state}) if isinstance(state, str) and state in STATES else UNKNOWN
 
 
+def drained(answer):
+    """A notice turn as native counted it, with how it stopped. A cancelled one may carry no count."""
+    stop = {"stopReason": answer["stopReason"]}
+    if "started" not in answer:
+        return completed(stop) if stop["stopReason"] == "cancelled" else UNKNOWN
+    counts = {name: answer[name] for name in NOTICE_COUNTS if name in answer}
+    if (type(answer["started"]) is not bool or answer.get("reason") not in NOTICE_REASONS
+            or not all(type(count) is int and count >= 0 for count in counts.values())):
+        return UNKNOWN
+    return completed({"started": answer["started"], **counts, "reason": answer.get("reason"), **stop})
+
+
 def intent_digest(name, intent):
     return hashlib.sha256(json.dumps([name, intent], sort_keys=True).encode()).digest()
 
@@ -169,6 +188,9 @@ class ChildBinding:
         self.notifications = frozenset(notifications)
         self.announced = False  # The open reply that carries this binding is on stdout.
         self.activity = ChildActivity(self)
+        # Native may have announced notices during the open, before there was a binding.
+        self.wake = ChildWake(self, waiting=self.session.notice_queued)
+        self.sending = set()  # Notifications on their way to stdout.
 
     # === lifetime ===
 
@@ -177,6 +199,11 @@ class ChildBinding:
         self.announced = True
         self.session.open_reply.set()
         self.activity.schedule()
+        if NOTICE in self.notifications:
+            self.wake.arm()
+        elif self.session.notice_queued:
+            # A worker with jobs but no children keeps the direct notice, held back until now.
+            self.soon(self.session.direct_notice({"event": "queued"}))
 
     def live(self):
         session, server = self.session, self.session.server
@@ -199,14 +226,23 @@ class ChildBinding:
         for page in tuple(self.relay.list_pages.values()):
             if page.selector[0] == LIST and page.snapshot_id in self.relay.list_snapshots:
                 self.relay.drop_list_snapshot(page.snapshot_id)
+        self.wake.epoch_changed()
 
     def worker_ended(self):
+        self.wake.clear()
         self.epoch_changed()
 
     def replaced(self, epoch):
         """The hub of `epoch` may be gone while the binding stays: ask the client to list again."""
         if epoch is not None and self.sends(ACTIVITY):
             self.activity.void(epoch)
+        self.wake.replaced()
+
+    def offers_wake(self):
+        return self.live() and not self.changing() and self.sends(NOTICE)
+
+    def wake_armed(self, key):
+        self.soon(self.notify(NOTICE, {"event": "queued", "data": {}, "requestId": key}))
 
     # === authority ===
 
@@ -238,6 +274,16 @@ class ChildBinding:
 
     def fits_notification(self, method, payload):
         return len(encode_frame(self.notification(method, payload))) - 1 <= MAX_RELAY_FRAME
+
+    def soon(self, sending):
+        def sent(task):
+            self.sending.discard(task)
+            if not task.cancelled():
+                task.exception()  # A client that is gone misses a hint, nothing else.
+
+        task = asyncio.create_task(sending)
+        self.sending.add(task)
+        task.add_done_callback(sent)
 
     async def notify(self, method, payload):
         def require_live():
@@ -290,7 +336,8 @@ class ChildBinding:
         try:
             snapshot = {"epoch": short_name(answer["epoch"]),
                         "children": [self.row(row) for row in answer["children"]],
-                        "childApprovals": self.session.child_approvals, "notice": None}
+                        "childApprovals": self.session.child_approvals,
+                        "notice": {"requestId": self.wake.key} if self.wake.key and self.sends(NOTICE) else None}
         except (KeyError, TypeError, ValueError, ProtocolError):
             raise unreadable() from None
         if self.changing() or snapshot["epoch"] != self.session.child_hub.epoch:
@@ -463,6 +510,72 @@ class ChildBinding:
             receipt.outcome.set_result(outcome)
         return session_relay.resource_write_result(outcome)
 
+    # === the parent's wake ===
+
+    async def notices(self, payload, *, response_id):
+        """Run the notice turn one wake key buys, under the lock of every other turn and mutation.
+
+        Busy is ACP's own word, from before admission: something it drives holds that
+        lock. It leaves no receipt and the key stays armed. Once the line is written the
+        key is spent, and a native refusal that says why only in words is unknown.
+        """
+        require_fields(payload, {"requestId"})
+        key = request_key(payload["requestId"])
+        fingerprint = intent_digest(NOTICES, {})
+        receipt = self.relay.recorded(key, fingerprint)
+        current = self.wake.round
+        if current is not None and request_key(current.key) != key:
+            current = None
+        if receipt is not None:
+            if current is not None:
+                current.callers.add(asyncio.current_task())
+            return session_relay.resource_write_result(await asyncio.shield(receipt.outcome))
+        if (refused := self.admit(NOTICES)) is not None:
+            return refused
+        if current is None:
+            return refusal("stale-wake")
+        session = self.session
+        if session.mutation_lock.locked():
+            return refusal("busy")
+        if session.child_hub.replacing or session.studio_resources.uncertain:
+            return refusal("session-changing")
+        try:
+            lease = acquire_lease(session.server.args.state_dir, session.id, purpose="activity")
+        except ProtocolError as error:
+            if error.code == -32000:
+                return refusal("busy")  # Another request holds the session, a fork of it for example.
+            raise
+        with lease:
+            receipt, _ = self.relay.reserve(key, fingerprint)
+            if receipt is None:
+                return refusal("dedup-capacity")
+            async with session.mutation_lock:
+                return await self.drain(current, receipt, response_id)
+
+    async def drain(self, current, receipt, response_id):
+        def hand_over():
+            if not self.live() or not self.served(NOTICES):
+                raise scope_denied()
+            if self.wake.round is not current:
+                raise NotSent("stale-wake")
+            current.sent = True
+
+        current.callers.add(asyncio.current_task())
+        outcome = UNKNOWN
+        try:
+            outcome = drained(await self.session.notice_turn(origin=response_id, before_write=hand_over))
+        except Exception as error:
+            if not current.sent:
+                outcome = not_handed_over(error)
+        finally:
+            receipt.outcome.set_result(outcome)
+            result = outcome.get("result", {})
+            # Only a turn that ran to its end leaves the next round something to do. One
+            # that never reached native left everything waiting.
+            self.wake.finish(current, rearm=not current.sent or (
+                result.get("started") is True and result["stopReason"] == "end_turn" and result.get("remaining", 0) > 0))
+        return session_relay.resource_write_result(outcome)
+
 
 # This finite table is both the S3 advertisement and its only dispatch.
 REQUESTS = {
@@ -471,8 +584,9 @@ REQUESTS = {
     STEER: ChildBinding.steer,
     WRAP_UP: ChildBinding.wrap_up,
     STOP: ChildBinding.stop,
+    NOTICES: ChildBinding.notices,
 }
-NOTIFICATIONS = (ACTIVITY,)
+NOTIFICATIONS = (ACTIVITY, NOTICE)
 # The native methods each name needs, besides a parent that can be listed.
 NATIVE = {
     LIST: {"children/list"},
@@ -480,5 +594,7 @@ NATIVE = {
     STEER: {"children/steer"},
     WRAP_UP: {"children/wrap_up"},
     STOP: {"children/stop"},
+    NOTICES: {"children/notices"},
     ACTIVITY: {"children/events"},
+    NOTICE: {"children/notices"},
 }

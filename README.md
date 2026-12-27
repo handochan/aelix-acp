@@ -24,6 +24,7 @@ beta.2 Preview 내부 검증 빌드는 ACP `117cf6c9d536c4aa98b1f3a6481c12464584
 | 자식 재개 | `_aelix/manage children/resume {id, task}`: 모델이 위임했다가 멈춘 자식을 그 세션에서 이어 실행(native aelix-ai #836). `agents/run`처럼 세션 잠금을 잡고 같은 deadline·취소를 씀 | `_aelix/manage` 화면 연결 필요 |
 | 자식 승인 | native `childApproval` → `session/request_permission` (Allow once / Allow for this agent / Reject). native가 버린 질문은 `$/cancel_request`로 거둠 | 표준 ACP, `aelix/clientActions` 클라이언트 |
 | 작업 알림 | native `aelix_notice` → `_aelix/notice`, `children/notices`가 알림 턴 실행 | `aelix/notices` 선언 필요 |
+| 부모에 귀속된 자식 (Studio S3) | `aelix/sessionRelay`의 `children/` 요청·알림: 목록·기록·steer·wrap-up·stop·notice 턴, 활동 힌트, 자식 승인. 부모별 목록은 `session/new`·`load`·`fork` 응답에 실림 | Host S3 relay와 Studio 화면 필요 |
 | 세션 잠금 | native "already open" 거부와 ACP 세션 lease를 구조화된 오류로 | 오류 표시 |
 | 슬래시 명령 | 명시적 라우터 + native 확장·스킬·프롬프트 실행 | 목록·텍스트는 표준, TUI 대화창은 client action |
 | 설정·인증 | 타입을 제한한 사용자 설정, 같은 AuthStorage의 키·OAuth | `_aelix/manage` 화면 연결 필요 |
