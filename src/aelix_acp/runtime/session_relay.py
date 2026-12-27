@@ -354,21 +354,26 @@ class SessionRelay:
             release_order()
         return write_result(outcome.result())
 
-    def reserve(self, key, fingerprint):
+    def recorded(self, key, fingerprint):
+        """The receipt `key` still has, or None. Another intent under the same key is refused."""
         now = self.clock()
         # A pending write retains its slot until it settles, even after lookup
         # expires. Duplicate waiters never cancel the original write.
         for old_key, receipt in tuple(self.receipts.items()):
             if receipt.outcome.done() and now - receipt.first_seen >= RECEIPT_TTL:
                 del self.receipts[old_key]
-        if prior := self.receipts.get(key):
-            if not prior.matches(fingerprint):
-                raise ProtocolError("Conflicting requestId.")
+        prior = self.receipts.get(key)
+        if prior is not None and not prior.matches(fingerprint):
+            raise ProtocolError("Conflicting requestId.")
+        return prior
+
+    def reserve(self, key, fingerprint):
+        if prior := self.recorded(key, fingerprint):
             return prior, False
         if len(self.receipts) >= MAX_RECEIPTS:
             return None, False
         outcome = asyncio.get_running_loop().create_future()
-        receipt = self.receipts[key] = Receipt(now, fingerprint, outcome)
+        receipt = self.receipts[key] = Receipt(self.clock(), fingerprint, outcome)
         return receipt, True
 
     def drop_list_snapshot(self, snapshot_id):

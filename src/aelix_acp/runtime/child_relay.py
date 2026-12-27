@@ -11,20 +11,35 @@ gained waits for the next open.
 """
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
 import uuid
 
 from . import session_relay
 from .child_activity import ChildActivity
-from .child_hub import MAX_NAME, native_methods, sequence, valid_row
+from .child_hub import MAX_NAME, STATES, UNKNOWN_CHILD, native_methods, sequence, valid_row
 from .session_relay import (MAX_RELAY_FRAME, METHOD_PREFIX, SCOPE_DENIED, ListPage, fits_resource_reply,
-                            require_fields)
+                            request_key, require_fields)
 from .studio_resources import refusal
 from ..wire.errors import BackendError, ProtocolError, require_object
 from ..wire.transport import encode_frame
 
 LIST = METHOD_PREFIX + "children/list"
 EVENTS = METHOD_PREFIX + "children/events"
+STEER = METHOD_PREFIX + "children/steer"
+WRAP_UP = METHOD_PREFIX + "children/wrap-up"
+STOP = METHOD_PREFIX + "children/stop"
 ACTIVITY = METHOD_PREFIX + "children/activity"
+
+WRITES = frozenset({STEER, WRAP_UP, STOP})
+# The writes whose target fence is demonstrated (child_hub.py). A write that is not here is
+# neither granted by an open reply nor served.
+FENCED = frozenset({STEER, WRAP_UP, STOP})
+STEER_MODES = ("steer", "follow_up")
+MAX_STEER = 100_000  # Native's bound, in characters.
+# Native answers a wrap-up within two inbox rounds of 5 + 30 s, a steer within one and a stop within 10 s.
+WRITE_SECONDS = 90
 
 # A page is cut by bytes. This also bounds the rows of one reply.
 MAX_PAGE_ROWS = 256
@@ -69,7 +84,7 @@ def negotiated(server):
 
 def permitted(name, methods):
     """Whether a worker with `methods` serves the S3 name `name`: its own methods and a parent it can list."""
-    return "children/list" in methods and NATIVE[name] <= methods
+    return "children/list" in methods and NATIVE[name] <= methods and (name not in WRITES or name in FENCED)
 
 
 def bind_session(session, result, binding_id):
@@ -92,6 +107,48 @@ def bind_session(session, result, binding_id):
     result.setdefault("_meta", {})[session_relay.META_KEY] = {
         "bindingId": binding_id, "requests": requests, "notifications": notifications}
     return result
+
+
+class NotSent(ProtocolError):
+    """The fence refused a write in the step that would have written its line."""
+
+    def __init__(self, reason):
+        super().__init__(reason, -32000)
+        self.reason = reason
+
+
+# A receipt's outcome. An unknown one names no result: native may have acted.
+UNKNOWN = {"status": "unknown"}
+
+
+def completed(result):
+    return {"status": "completed", "result": result}
+
+
+def not_handed_over(error):
+    """The outcome of a request that ended before its line was written: nothing happened, and why."""
+    if getattr(error, "code", None) == SCOPE_DENIED:
+        return {"status": "completed", "rpcCode": SCOPE_DENIED}
+    return completed(refusal(getattr(error, "reason", "session-changing")))
+
+
+def delivery(answer, verb):
+    """What native did with a steer or a wrap-up. Its reason is a sentence, so it stays here."""
+    if answer.get("outcome") not in ("queued", "not_sent"):
+        return UNKNOWN
+    phase = answer.get("phase")
+    return completed({"outcome": answer["outcome"], "phase": phase if phase in ("streaming", "idle") else None,
+                      "verb": verb, "ended": answer.get("ended") is True, "reason": None})
+
+
+def stopped(answer):
+    """The state native saw when its stop returned, often still running."""
+    state = answer.get("state")
+    return completed({"state": state}) if isinstance(state, str) and state in STATES else UNKNOWN
+
+
+def intent_digest(name, intent):
+    return hashlib.sha256(json.dumps([name, intent], sort_keys=True).encode()).digest()
 
 
 def short_name(value):
@@ -147,7 +204,7 @@ class ChildBinding:
         self.epoch_changed()
 
     def replaced(self, epoch):
-        """The binding has another worker. What the client holds of `epoch` ended with the old one."""
+        """The hub of `epoch` may be gone while the binding stays: ask the client to list again."""
         if epoch is not None and self.sends(ACTIVITY):
             self.activity.void(epoch)
 
@@ -160,10 +217,13 @@ class ChildBinding:
     def sends(self, name):
         return name in self.notifications and self.served(name)
 
-    def admit(self, name):
-        """The refusal of a session that is changing, or None. Raises for what this binding may not do."""
+    def grant(self, name):
         if name not in self.requests:
             raise scope_denied()
+
+    def admit(self, name):
+        """The refusal of a session that is changing, or None. Raises for what this binding may not do."""
+        self.grant(name)
         if self.changing():
             return refusal("session-changing")
         if not self.served(name):
@@ -336,16 +396,89 @@ class ChildBinding:
             return refusal("result-too-large")
         return reply(answer["events"][:count])
 
+    # === control ===
+
+    async def steer(self, payload, *, response_id):
+        payload = require_object(payload)
+        require_fields(payload, {"epoch", "childId", "text", "requestId"} | ({"mode"} & payload.keys()))
+        text, mode = payload["text"], payload.get("mode", "steer")
+        # Native refuses the same texts, but only after the hand-over, where a refusal is unknown.
+        if (not isinstance(text, str) or not text.strip() or "\0" in text or len(text) > MAX_STEER
+                or mode not in STEER_MODES):
+            raise ProtocolError(ERROR_MESSAGES[-32602])
+        return await self.write(STEER, "children/steer", payload, {"text": text, "mode": mode},
+                                {"text": text, **({"mode": mode} if "mode" in payload else {})},
+                                lambda answer: delivery(answer, mode))
+
+    async def wrap_up(self, payload, *, response_id):
+        require_fields(payload, {"epoch", "childId", "requestId"})
+        return await self.write(WRAP_UP, "children/wrap_up", payload, {}, {},
+                                lambda answer: delivery(answer, "wrap_up"))
+
+    async def stop(self, payload, *, response_id):
+        require_fields(payload, {"epoch", "childId", "requestId"})
+        return await self.write(STOP, "children/stop", payload, {}, {}, stopped)
+
+    async def write(self, name, method, payload, intent, params, project):
+        """One write of a client's intent: recorded first, and handed to native at most once.
+
+        A repeated intent gets its receipt before anything else is looked at, so a lost
+        reply is read again without a second effect, also after the child ended or
+        native's epoch changed. The target is checked where the line is written.
+        """
+        epoch, child_id = short_name(payload["epoch"]), short_name(payload["childId"])
+        key = request_key(payload["requestId"])
+        fingerprint = intent_digest(name, {"epoch": epoch, "childId": child_id, **intent})
+        receipt = self.relay.recorded(key, fingerprint)
+        if receipt is not None:
+            return session_relay.resource_write_result(await asyncio.shield(receipt.outcome))
+        self.grant(name)
+        receipt, _ = self.relay.reserve(key, fingerprint)
+        if receipt is None:
+            return refusal("dedup-capacity")
+        handed_over = False
+
+        def fence():
+            nonlocal handed_over
+            if not self.live() or not self.served(name):
+                raise scope_denied()
+            reason = self.session.child_hub.refusal(epoch, child_id)
+            if reason == UNKNOWN_CHILD:
+                raise scope_denied()
+            if reason is not None:
+                raise NotSent(reason)
+            handed_over = True
+
+        outcome = UNKNOWN
+        try:
+            answer = await self.session.intervene(method, {"id": child_id, **params}, before_write=fence,
+                                                  timeout=WRITE_SECONDS)
+            if isinstance(answer, dict):
+                outcome = project(answer)
+        except Exception as error:
+            # Past the hand-over native may have acted, whatever the error says, a broken pipe too.
+            if not handed_over:
+                outcome = not_handed_over(error)
+        finally:
+            receipt.outcome.set_result(outcome)
+        return session_relay.resource_write_result(outcome)
+
 
 # This finite table is both the S3 advertisement and its only dispatch.
 REQUESTS = {
     LIST: ChildBinding.list,
     EVENTS: ChildBinding.events,
+    STEER: ChildBinding.steer,
+    WRAP_UP: ChildBinding.wrap_up,
+    STOP: ChildBinding.stop,
 }
 NOTIFICATIONS = (ACTIVITY,)
 # The native methods each name needs, besides a parent that can be listed.
 NATIVE = {
     LIST: {"children/list"},
     EVENTS: {"children/events"},
+    STEER: {"children/steer"},
+    WRAP_UP: {"children/wrap_up"},
+    STOP: {"children/stop"},
     ACTIVITY: {"children/events"},
 }

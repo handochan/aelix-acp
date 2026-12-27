@@ -1057,9 +1057,9 @@ declared client actions is the lead's call.
 
 ACP #66 serves Studio's child view over `aelix/sessionRelay`. The frozen contract is
 [S3 delegated children](studio-93-s3-contract.md) with its
-[examples](../tests/fixtures/studio-93-s3-v1.json), and `tests/test_child_relay.py`
-replays ACP's side of them through the real server loop. The direct
-`_aelix/manage children/` actions above are unchanged.
+[examples](../tests/fixtures/studio-93-s3-v1.json). `tests/test_child_relay.py` and
+`test_child_control.py` replay ACP's side of them through the real server loop. The
+direct `_aelix/manage children/` actions above are unchanged.
 
 **Negotiation.** Offer `aelix/sessionRelay = {version:1, notifications:true}`. The
 handshake then lists the S3 names ACP implements, as an upper bound. The echo on
@@ -1074,6 +1074,9 @@ lost answers `-33102` at once, one it gained waits for the next open.
 |---|---|---|
 | `children/list` | `{}`, or `{epoch,page}` to continue | `{epoch,children,nextPage,childApprovals,notice}`. Rows carry `id`, `parentToolCallId`, `profile`, `state`, `end`, `seq` and `lowSeq` |
 | `children/events` | `{epoch,childId,afterSeq?}` | Native's retained records of that child from the cursor on, with `nextSeq`, `lowSeq`, `gap` and `hasMore` |
+| `children/steer` | `{epoch,childId,text,mode?,requestId}` | `{outcome,phase,verb,ended,reason}`. `mode` is `steer` or `follow_up` |
+| `children/wrap-up` | `{epoch,childId,requestId}` | As above with `verb:"wrap_up"` |
+| `children/stop` | `{epoch,childId,requestId}` | `{state}`, the state native saw when its stop returned, often still `running` |
 | `children/activity` (notification) | | `{epoch,children:[{id,state,end,seq}]}`, or `{epoch,resync:true}` when the client should list again |
 
 A page holds whole rows or records within the 256 KiB line limit. The first list page
@@ -1089,6 +1092,32 @@ the frames. Activity is sent at most ten times a second, each changed child once
 frame. When ACP replaces the worker under a binding it keeps (a trust or delegation
 change, compaction recovery), it asks the client to list again. After `agents/enable false`
 the new worker has no children to list: no hint follows, and the next request gets `-33102`.
+
+**Control.** The three writes work during `session/prompt` and `agents/run`. Each names an
+epoch, a child and a UUIDv7. ACP reserves the binding's receipt for that key, method and
+payload before anything is written, shares the 256 receipts and 600 seconds of running
+input, and hands native at most one line per key. The same key returns the same outcome,
+also after the child ended or the epoch changed, and `requests/lookup` reads it. Another
+payload under it is `-32602`. `stale-epoch`, `ended`, `session-changing` and
+`dedup-capacity` are refusals from before the hand-over. Native's typed `not_sent`
+passes with `reason:null`. A typed `unknown`, an error text, a timeout or a worker that
+ended after the hand-over is `-33100` with an `unknown` receipt. ACP never repeats one.
+
+Native's controls take a bare child id, so ACP proves the target itself
+(`src/aelix_acp/runtime/child_hub.py`). It checks the binding, the live method, the
+epoch and the child in the step that writes the line, to the worker whose frames and
+lists named them. Native replaces its hub in place for `resources/reload`,
+`sessions/branch`, a session switch, or an extension command that reloads. ACP cannot know
+what an extension command will do, so every one counts. From such a line until native has
+answered it and named an epoch again, all three writes answer `session-changing`, Stop
+included, and the client is then asked to list again. Offer them again once that list is in.
+
+An extension that keeps its command's context can also reload later, which nothing
+announces. Native starts its input lines in order, ends the old children first and mints a
+child id for one run only. A write that crosses such a reload therefore finds no child, and
+never another one. `tests/test_native_child_relay.py` shows both orders of a stop and a
+reload, an extension command that reloads, a later reload and two parents on the released
+worker. A write that is not in `child_relay.FENCED` is neither listed nor served.
 
 **Approvals.** Declare `aelix/childApprovals:true` beside the relay offer. It enables
 native child approvals for this parent and nothing else: other native dialogs stay
