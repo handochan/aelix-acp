@@ -1685,6 +1685,20 @@ class CloseDeadlineTests(unittest.IsolatedAsyncioTestCase):
         await terminate_owned(process, grace=5)
         self.assertEqual(process.returncode, 7)
 
+    async def test_a_group_that_already_ended_is_not_a_failure(self):
+        """macOS answers EPERM for a group whose last members have ended and are still being removed."""
+        killpg = os.killpg
+
+        def ended(group, number):
+            if number == signal.SIGKILL:
+                raise PermissionError
+            killpg(group, number)
+
+        process = await self.slow_exit(0)
+        with patch.object(os, "killpg", ended):
+            await terminate_owned(process)
+        self.assertEqual(process.returncode, 7)
+
     async def test_a_children_capable_worker_gets_the_long_deadline(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
