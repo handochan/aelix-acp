@@ -600,7 +600,9 @@ class ImageRelayTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         self.session.rpc.side_effect = stalled
-        with patch.object(session_relay, "IMAGE_REQUEST_SECONDS", 0.01):
+        # The record's commit can outlast this limit, which must expire after the native write.
+        with (patch.object(session_relay, "IMAGE_REQUEST_SECONDS", 0.01),
+              patch.object(self.session.image_inputs, "sending", AsyncMock())):
             for _ in range(2):
                 with self.assertRaises(ProtocolError) as error:
                     await self.submit()
@@ -610,6 +612,26 @@ class ImageRelayTests(unittest.IsolatedAsyncioTestCase):
             await self.request(session_relay.LOOKUP_METHOD, {"requestId": self.input()["requestId"]}),
             {"status": "unknown"},
         )
+
+    async def test_timeout_while_recording_refuses_without_a_native_write(self):
+        inputs = self.session.image_inputs
+        store = inputs.sending
+
+        async def slow(*args):
+            await store(*args)
+            await asyncio.Event().wait()
+
+        with (patch.object(session_relay, "IMAGE_REQUEST_SECONDS", 0.01), patch.object(inputs, "sending", slow)):
+            for _ in range(2):
+                self.assertEqual(await self.submit(), {"accepted": False, "reason": "source-timeout"})
+        self.session.rpc.assert_not_awaited()
+        # The refusal replaces the row that was stored for the write, also for the next process.
+        await inputs.flush()
+        reopened = image_inputs.ImageInputs(self.session)
+        reopened.load()
+        for records in (inputs, reopened):
+            self.assertEqual([(row["status"], row["reason"]) for row in records.listed()],
+                             [("refused", "source-timeout")])
 
     async def test_malformed_jpeg_sos_never_writes_a_queue(self):
         for index, raw in enumerate(malformed_jpegs(), 1):
