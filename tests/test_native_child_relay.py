@@ -296,6 +296,26 @@ class NativeChildRelayTests(native.NativeChildrenTests):
                    for request in self.child_requests if "_THE_RELOAD" in json.dumps(request["messages"])]
         self.assertNotIn("Task: CHILD_HOLD two", reached)
 
+    async def test_a_waiting_notice_gets_a_new_key_after_a_reload_no_command_announces(self):
+        """Native tells the new build's listener what still waits. The key of the old hub ends with it."""
+        extension = self.root / "again.py"
+        extension.write_text(AGAIN, encoding="utf-8")
+        await self.open_bound("yolo", extensions=(extension,))
+        epoch, _ = await self.held("CHILD_HOLD one")
+        await self.prompt("/later")
+        await self.rows()
+        self.child_gate.set()
+        await self.until(lambda: self.notified("children/notice"))
+        (self.root / "later.go").touch()
+        await self.until((self.root / "later.done").exists)
+        self.assertNotEqual((await self.rows())[0], epoch)
+        await self.until(lambda: len(self.notified("children/notice")) == 2)
+        old, renewed = ({"requestId": notice["requestId"]} for notice in self.notified("children/notice"))
+        self.assertEqual((await self.relay("children/list"))["notice"], renewed)
+        self.assertEqual(await self.relay("children/notices", old), {"accepted": False, "reason": "stale-wake"})
+        drained = await self.relay("children/notices", renewed, timeout=120)
+        self.assertEqual((drained["started"], drained["placed"], drained["remaining"]), (True, 1, 0))
+
     async def test_a_finished_background_child_wakes_its_parent_once(self):
         echo = await self.open_bound("yolo")
         self.assertIn(PREFIX + "children/notices", echo["requests"])
