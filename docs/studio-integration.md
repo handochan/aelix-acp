@@ -1010,7 +1010,9 @@ that key, and it buys at most one native notice turn. ACP runs the turn under
 `mutation_lock` and the activity lease, as it runs a prompt, also for the direct
 `_aelix/manage children/notices`. While something ACP drives holds that lock the answer
 is `busy`: no receipt is kept, the key stays armed, and the client tries it again when
-the parent's turn has ended. A key that is not the armed one is `stale-wake`.
+the parent's turn has ended. A `session/fork` of the parent is `busy` too and ends no
+turn, so try the key again after it as well. A key that is not the armed one is
+`stale-wake`.
 
 Once the line is written the key is spent. A turn that ran and left `remaining > 0`, or a
 notice native queues after its reply, opens the next round with a new key, sent after the
@@ -1018,7 +1020,9 @@ callers of the last round have their answers. A turn that did not start, was can
 or ended in an error opens none: the next queued notice does. Native's own refusal of
 a parent that is not idle comes as text, so it is `-33100` and the receipt reads
 `unknown`. A key ends with its worker and with the epoch it was seen on. A notice native
-announces while it reloads or starts belongs to what comes after.
+announces while it reloads or starts, or once it has, belongs to what comes after and
+gets a new key. One it announces while delegation is being switched off is not sent: the
+next one goes out as `_aelix/notice`.
 
 Every `agent_message_chunk`, `agent_thought_chunk` and tool update of that turn carries
 `params._meta["aelix/noticeTurn"] = {requestId}` with the JSON-RPC id of the relay request

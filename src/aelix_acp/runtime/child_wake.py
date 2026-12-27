@@ -31,6 +31,7 @@ class Round:
     callers: set = field(default_factory=set)  # The requests that wait for its turn.
     sent: bool = False  # Its line is on native's stdin.
     answered: bool = False  # Native's reply was read.
+    again: bool = False  # Another signal came while it was armed, maybe from a later hub.
 
 
 class ChildWake:
@@ -52,6 +53,8 @@ class ChildWake:
         if self.round is None or self.round.sent or self.binding.session.child_hub.replacing:
             self.waiting = True
             self.arm()
+        else:
+            self.round.again = True  # The armed key answers for it as long as its hub lasts.
 
     def replied(self):
         """Native answered the round's turn: its `remaining` covers every signal read so far."""
@@ -60,7 +63,12 @@ class ChildWake:
             self.waiting = False
 
     def epoch_changed(self):
-        """A hub's wake ends with it. One seen before native named its epoch belongs to the first named."""
+        """A hub's wake ends with it. One seen before native named its epoch belongs to the first named.
+
+        A signal carries no epoch. One that came after the key was armed may be the new
+        hub's: an extension can reload on its own, and native then tells again what waits.
+        It gets a new key, which at worst finds nothing.
+        """
         epoch, current = self.binding.session.child_hub.epoch, self.round
         if current is None or current.sent:
             return
@@ -68,6 +76,7 @@ class ChildWake:
             current.epoch = epoch
         elif current.epoch != epoch:
             self.round = None
+            self.waiting = self.waiting or current.again
             self.arm()
 
     def replaced(self):

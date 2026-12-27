@@ -543,7 +543,7 @@ class ChildBinding:
             lease = acquire_lease(session.server.args.state_dir, session.id, purpose="activity")
         except ProtocolError as error:
             if error.code == -32000:
-                return refusal("busy")  # A request of this session is between its lease and its lock.
+                return refusal("busy")  # Another request holds the session, a fork of it for example.
             raise
         with lease:
             receipt, _ = self.relay.reserve(key, fingerprint)

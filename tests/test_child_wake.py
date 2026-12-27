@@ -429,16 +429,42 @@ class LifetimeTests(WakeCase):
             self.assertEqual((await self.ask(rig, LIST, {}))["notice"], {"requestId": renewed})
         self.assertEqual((await self.drain(rig, renewed))["started"], True)
 
+    async def reload(self, rig):
+        async with self.answering(rig, "resources/reload", {"cancelled": False}):
+            await rig.request("_aelix/manage", {"sessionId": rig.names["s-42"], "action": "resources/reload"})
+
     async def test_a_key_that_covers_every_signal_outlives_a_reload_that_announces_none(self):
         rig = await self.armed()
         rig.workers[0].say(QUEUED)  # The armed key answers for this one too.
         rig.workers[0].say({"type": "aelix_notice", "event": "other", "data": {}})
         await rig.settle()
-        async with self.answering(rig, "resources/reload", {"cancelled": False}):
-            await rig.request("_aelix/manage", {"sessionId": rig.names["s-42"], "action": "resources/reload"})
+        await self.reload(rig)
         await rig.settle_quietly()
         self.assertEqual([notice["requestId"] for notice in rig.relayed("children/notice")], [rig.names[FIRST_WAKE]])
         self.assertEqual(rig.binding().wake.key, rig.names[FIRST_WAKE])
+
+    async def test_a_notice_the_next_hub_announced_gets_a_new_key_once_that_hub_is_named(self):
+        """A signal has no epoch, and native may name the new one only later: by a list here."""
+        async def announce(rig):
+            rig.workers[0].say(QUEUED)
+            await rig.settle()
+
+        # An extension reloaded and nothing tells ACP; native announced it only after its
+        # answer; or a command that announced nothing was answered after the extension.
+        for steps in ((announce,), (self.reload, announce), (announce, self.reload)):
+            with self.subTest(steps=[step.__name__ for step in steps]):
+                rig = await self.armed()
+                old = rig.names[FIRST_WAKE]
+                for step in steps:
+                    await step(rig)
+                self.assertEqual(rig.binding().wake.key, old)
+                async with self.answering(rig, "children/list", {"epoch": OTHER_EPOCH, "children": []}):
+                    renewed = (await self.ask(rig, LIST, {}))["notice"]["requestId"]
+                self.assertNotEqual(renewed, old)
+                await rig.until(lambda: len(rig.relayed("children/notice")) == 2, "the new wake")
+                self.assertEqual([notice["requestId"] for notice in rig.relayed("children/notice")], [old, renewed])
+                self.assertEqual(await self.ask(rig, NOTICES, {"requestId": old}), STALE)
+                self.assertEqual((await self.drain(rig, renewed))["started"], True)
 
     async def test_only_a_queued_notice_is_a_wake(self):
         rig = await self.opened()
