@@ -355,6 +355,29 @@ class NativeChildrenTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result["started"], result["stopReason"], result["remaining"]), (True, "end_turn", 0), result)
         self.assertEqual((self.root / "notice.txt").read_text(), "notice")
 
+    async def test_a_fork_at_a_reply_leaves_out_the_notice_turn_after_it(self):
+        await self.open(capabilities={**NESTING, "aelix/transcript": {"version": 1}})
+        parent = self.session
+        self.assertEqual(await self.prompt("SPAWN_HOLD"), {"stopReason": "end_turn"})
+        await asyncio.wait_for(self.child_waiting.wait(), 60)
+        reply = next(event["params"] for event in reversed(self.client.updates)
+                     if event.get("method") == "_aelix/transcript/settled" and event["params"]["role"] == "assistant")
+        self.child_gate.set()
+        await self.until(lambda: any(e.get("method") == "_aelix/notice" for e in self.client.updates))
+        self.assertTrue((await self.manage("children/notices", timeout=120))["started"])
+        self.assertIn("CHILD_DONE", json.dumps(self.parent_requests[-1]["messages"]))
+
+        async def last_request(session, metadata):
+            forked = await self.client.request("session/fork", {
+                "sessionId": session, "cwd": str(self.root), "mcpServers": [], "_meta": {"aelix/forkPoint": metadata}}, timeout=120)
+            self.session = forked["sessionId"]
+            self.assertEqual(await self.prompt("QUESTION"), {"stopReason": "end_turn"})
+            return self.parent_requests[-1]["messages"]
+
+        messages = await last_request(parent, {key: reply[key] for key in ("nativeSessionId", "entryId")})
+        self.assertIn("PARENT_DONE", text_of(messages[-2]))
+        self.assertNotIn("CHILD_DONE", json.dumps(messages))
+
     # === approvals ===
 
     async def test_a_childs_change_is_asked_under_its_nested_id_allow_once_then_reject_once(self):

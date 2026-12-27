@@ -356,6 +356,43 @@ finish, another fork of that parent returns `-32006` with `kind:
 does not send an operation ID to recover an already successful ACP fork whose
 response the host lost before recording the new child ID.
 
+### Fork at an earlier entry
+
+`sessionCapabilities.fork._meta["aelix/forkPoint"] = 1` advertises forks at any
+message of the current branch. Send one durable reference in place of
+`aelix/expectedHead`. A request with both is `-32602`.
+
+```json
+{"sessionId":"acp-parent","cwd":"/work","mcpServers":[],
+ "_meta":{"aelix/forkPoint":{"nativeSessionId":"native-123","entryId":"4ad1b348"}}}
+```
+
+```json
+{"sessionId":"acp-parent","cwd":"/work","mcpServers":[],"_meta":{"aelix/forkPoint":{"turn":"turn_8f2c"}}}
+```
+
+`nativeSessionId` and `entryId` are the transcript coordinates of a replayed or
+settled message. `turn` is the value the host sent as `aelix/forkHead`. ACP
+records the last stored native message of each such turn, including a cancelled
+or failed one. A turn that stored no message, such as `/compact`, has no point.
+Two kinds of message have no turn reference and need the entry form: the reply
+of a notice turn, which runs through `children/notices`, and every message a
+child inherited. An inherited message keeps its `entryId`. Send it with the
+child's own `nativeSessionId`.
+
+The child holds the parent's path up to the next entry that tells the model
+something new: a message, a background job's notice, or the summary of another
+branch. The copy therefore never knows more than the chosen message did. A
+compaction or model change recorded in between stays, and tool results stay with
+their calls. A cut at the last message is the same as a HEAD fork unless such a
+notice or summary follows it. An entry's ancestry never changes, so
+the parent can advance in Studio or in the CLI without invalidating the
+reference, and no digest is compared. The writer rules above still apply. If the
+entry is unknown, belongs to another native session, or left the current branch,
+the request fails before a child is written with `-33003` and `kind:
+"fork_point_unavailable"`. The child starts without the parent's context
+measurement, which describes a later point.
+
 ## Closing the native writer
 
 When `agentCapabilities.sessionCapabilities.close` is advertised, send

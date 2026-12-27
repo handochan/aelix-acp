@@ -21,13 +21,13 @@ import time
 import uuid
 
 from .wire.errors import (ProtocolError, BackendError, NativeAssistantError, SOCKET_PATH_TOO_LONG, after_dispatch,
-                          delivery_unknown, fork_head_changed, is_native_session_locked, require_object, require_string,
-                          session_changing, session_locked)
+                          delivery_unknown, fork_head_changed, fork_point_unavailable, is_native_session_locked,
+                          require_object, require_string, session_changing, session_locked)
 from .wire.process import terminate_owned
 from .stdio import write_diagnostic
 from .wire.transport import encode_frame
 from . import image_policy
-from .runtime import (native_frames, native_history, profile_reselection, session_lock,
+from .runtime import (forks, native_frames, native_history, profile_reselection, session_lock,
                       session_relay, studio_selections, transcript)
 from .runtime.controls import SessionControls, MODE_IDS
 from .runtime.context import SessionContext
@@ -259,6 +259,7 @@ class Session:
         self.tool_origin = None
         self.tool_occurrences = Counter()
         self.pending_tool_results = {}
+        self.last_stored = None  # The newest native message of the prompt that is running.
         self.context = SessionContext(self)
         self.compaction_recovery_needed = False
         self.mutation_lock = asyncio.Lock()
@@ -583,6 +584,8 @@ class Session:
             raise ProtocolError("Parent session changed while preparing the fork", -32000)
         if reply.get("error") == "head_changed":
             raise fork_head_changed()
+        if reply.get("error") == "point_unavailable":
+            raise fork_point_unavailable()
         filename = reply.get("file")
         if filename != source["target"]:
             raise ProtocolError("Aelix could not create the native fork", -32004)
@@ -1333,6 +1336,8 @@ class Session:
         coordinates = transcript.live(event, role)
         if coordinates is None:
             return
+        if coordinates["status"] == "stored":
+            self.last_stored = coordinates
         if role == "assistant":
             self.tool_origin = ({key: coordinates[key] for key in ("nativeSessionId", "entryId")}
                                 if coordinates["status"] == "stored" else None)
@@ -1838,6 +1843,7 @@ class Session:
             return prior
         result, error = None, None
         self.dispatched = False
+        self.last_stored = None
         self.turn_active = True
         try:
             result = await self._prompt(blocks)
@@ -1867,6 +1873,15 @@ class Session:
                                   diagnostic="turn_receipt_write_failed")
             except Exception:
                 write_diagnostic("turn_receipt_write_failed")
+            if fork_anchor is not None and self.last_stored is not None:
+                await self.record_fork_point(fork_anchor, self.last_stored)
+
+    async def record_fork_point(self, turn, entry):
+        """Keep the turn's last native entry, so its reply can be forked after later turns."""
+        try:
+            await write_store(self.server.args.state_dir, forks.save_point, self.id, turn, entry)
+        except Exception:
+            write_diagnostic("fork_point_write_failed")
 
     async def record_fork_head(self, anchor):
         def capture(filename):
