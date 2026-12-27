@@ -350,6 +350,22 @@ class FenceTests(ControlCase):
             "status": "completed", "result": {"accepted": False, "reason": "session-changing"}})
         self.assertEqual(self.written(rig), [])
 
+    async def test_a_receipt_is_read_while_the_worker_is_replaced(self):
+        """A client goes from -33100 to the lookup. The binding is alive, so -33102 would tell it the wrong thing."""
+        rig = await self.opened(SUB_A)
+        stop = asyncio.create_task(self.ask(rig, STOP, self.target(1)))
+        await rig.until(lambda: self.written(rig), "the write")
+        spawn, answers = rig.spawn, []
+
+        async def spawned(*argv, **options):
+            answers.append(await stop)
+            for number, binding in ((1, "b-21"), (2, "b-21"), (1, "b-22")):
+                answers.append(await self.ask(rig, LOOKUP, {"requestId": request_id(number)}, binding=binding))
+            return await spawn(*argv, **options)
+        with patch("asyncio.create_subprocess_exec", spawned):
+            await rig.session().restart(agents_enabled=True)
+        self.assertEqual(answers, [-33100, {"status": "unknown"}, {"status": "unavailable"}, -33102])
+
     async def test_a_worker_that_dies_after_the_hand_over_leaves_the_outcome_unknown(self):
         rig = await self.opened(SUB_A)
         stop = asyncio.create_task(self.ask(rig, STOP, self.target(1)))
