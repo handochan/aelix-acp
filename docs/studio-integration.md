@@ -344,23 +344,32 @@ usual, and the standard list is unchanged.
 
 ```json
 {"sessions":[{"sessionId":"05de95b0-3b55-4b7d-9be2-ad68d8facece","cwd":"/work/app",
-  "title":"Fix the login test","updatedAt":"2026-12-20T00:00:00+00:00"}]}
+  "title":"Fix the login test","updatedAt":"2026-12-20T00:00:00+00:00"}],
+ "_meta":{"aelix/nativeSessions":{"complete":true}}}
 ```
+
+Any other value of the request key is `-32602`. Without `cwd`, the list covers
+every folder of the operating system account. The host decides who may see it.
 
 `sessionId` is the native session ID. `session/load` with that ID and `cwd`
 opens the session under the same ID and continues in the same native file. The
 native writer lock still applies: while the terminal client holds the session,
 the load fails with `-33001`, and the same request succeeds after it closes.
-An opened session stays in this listing, so a client leaves out the ones it
-already shows.
+A session that failed to open does not enter the standard list. An opened
+session stays in this listing, so a client leaves out the ones it already shows.
 
 A request without a cursor reads the native session folder first. It starts a
 worker without a session, MCP server or project, which uses native's own
-catalog and `/resume` labels and writes nothing. Files that have not changed
-since the last request are not read again. Reading stops after 20 seconds; the
-next request continues with the files that were left out. Sessions without a
-conversation and sessions whose folder no longer exists are omitted. A failed
-read is `-32603` with `kind: "native_sessions_unavailable"`.
+`/resume` labels and writes nothing. Files that have not changed since the last
+request are not read again. Reading stops after 20 seconds. The reply then has
+`complete: false`, and the next request reads the files that were left out.
+
+These sessions are not listed: those without a conversation, those whose folder
+no longer exists, those ACP already serves under an ID of its own, and those
+with an ID that is not 1 to 128 printable ASCII characters. A file that cannot be read
+is skipped, and links are not followed. A failed worker is `-32603` with
+`kind: "native_sessions_unavailable"`. A session folder set with `--session-dir`
+is not supported here; `AELIX_CODING_AGENT_SESSION_DIR` is.
 
 Native control-v1 has no catalog method. With one
 ([aelix-ai #290](https://github.com/handochan/aelix-ai/issues/290)) ACP would

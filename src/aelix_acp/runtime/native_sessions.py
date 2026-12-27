@@ -12,7 +12,7 @@ import tempfile
 import uuid
 
 from ..stdio import write_diagnostic
-from ..wire.errors import ProtocolError
+from ..wire.errors import ProtocolError, require_object
 from ..wire.process import terminate_owned
 from .store import write_store
 
@@ -21,11 +21,17 @@ PACKAGE = Path(__file__).resolve().parents[1]
 WORKER_SECONDS = 60
 SCAN_SECONDS = 20
 REPLY_LIMIT = 1024 * 1024
+MAX_ID = 128
+LATEST = 253_402_300_799  # The last second that `datetime` can represent.
 
 
 def requested(params):
-    value = (params.get("_meta") or {}).get(META)
-    return type(value) is int and value == 1
+    metadata = require_object(params.get("_meta") or {}, "_meta")
+    if META not in metadata:
+        return False
+    if type(metadata[META]) is not int or metadata[META] != 1:
+        raise ProtocolError("Invalid native session request")
+    return True
 
 
 def unavailable():
@@ -35,38 +41,47 @@ def unavailable():
 async def refresh(server):
     """Index native's session folder. Only files that changed since the last call are read again."""
     async with server.native_sessions_lock:
-        known = {file: [stamp, title, updated] for file, stamp, title, updated in
-                 server.db.execute("SELECT file,stamp,title,updated FROM native_sessions")}
-        created = {os.path.realpath(file): identifier for identifier, file in
-                   server.db.execute("SELECT id,file FROM sessions WHERE file IS NOT NULL")}
+        known = {file: facts for file, *facts in
+                 server.db.execute("SELECT file,stamp,id,cwd,title,updated FROM native_sessions")}
         try:
             async with asyncio.timeout(WORKER_SECONDS):
                 found = await scan(server.args, known)
-            rows = await asyncio.to_thread(lambda: [row for entry in found if (row := index_row(entry, created))])
+            # ACP can have created sessions during the scan. A fork has a file before it has a session row.
+            owners = {}
+            for identifier, file in server.db.execute(
+                    "SELECT id,file FROM sessions WHERE file IS NOT NULL UNION ALL SELECT session_id,file FROM pending_forks"):
+                owners.setdefault(os.path.realpath(file), set()).add(identifier)
+            rows = await asyncio.to_thread(lambda: [row for entry in found["rows"] if (row := index_row(entry, owners))])
+            complete = found["complete"] is True
         except (OSError, TimeoutError, ValueError, KeyError, TypeError) as error:
             write_diagnostic(f"[aelix-acp] Native session listing failed: {type(error).__name__}")
             raise unavailable() from None
         await write_store(server.args.state_dir, replace, rows)
+        server.native_sessions_complete = complete
 
 
-def index_row(entry, created):
+def index_row(entry, owners):
     """One index row, or None for a path SQLite cannot hold.
 
     A session is offered when it has a conversation, its folder still exists,
-    and ACP does not already serve the file under an ID of its own.
+    ACP does not serve the file under an ID of its own, and its ID can be used
+    in a request and in a cursor.
     """
     identifier, file, title = entry["id"], entry["file"], entry["title"]
     try:
-        workspace = Path(entry["cwd"]).resolve()
+        folder = Path(entry["cwd"])
+        workspace = folder.resolve() if folder.is_absolute() else folder
         for value in (identifier, file, str(workspace)):
             value.encode("utf-8")
-        offered = (title is not None and workspace.is_dir()
-                   and created.get(os.path.realpath(file), identifier) == identifier)
+        offered = (title is not None and folder.is_absolute() and workspace.is_dir()
+                   and identifier.isascii() and identifier.isprintable() and 0 < len(identifier) <= MAX_ID
+                   and owners.get(os.path.realpath(file), {identifier}) == {identifier})
     except (OSError, RuntimeError, ValueError):
         return None
     if title is not None:
         title = title.encode("utf-8", "replace").decode("utf-8")
-    return identifier, file, str(workspace), title, int(entry["updated"]), entry["stamp"], offered
+    updated = min(max(int(entry["updated"]), 0), LATEST)
+    return identifier, file, str(workspace), title, updated, entry["stamp"], offered
 
 
 def replace(db, rows):
@@ -84,13 +99,20 @@ def adopt(db, session_id, cwd, profile):
     return cursor.rowcount > 0
 
 
+def release(db, session_id):
+    """Undo `adopt` after a load that failed: ACP does not serve this session yet."""
+    with db:
+        for table, key in (("sessions", "id"), ("preferences", "session_id"), ("events", "session_id")):
+            db.execute(f"DELETE FROM {table} WHERE {key}=?", (session_id,))
+
+
 async def scan(args, known):
     """Run the catalog extension in a worker with no session, MCP server or project of its own."""
     directory = tempfile.mkdtemp(prefix="aelix-acp-")
     process = job = None
     try:
         root = Path(directory)
-        result, nonce = root / "result.jsonl", uuid.uuid4().hex
+        result, nonce = root / "result.json", uuid.uuid4().hex
         (root / "known.json").write_text(json.dumps(known), encoding="utf-8")
         (root / "mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
         env = {key: value for key, value in os.environ.items() if not key.startswith("AELIX_ACP_")}
@@ -126,7 +148,7 @@ async def scan(args, known):
         messages = (reply.get("data") or {}).get("messages") or [{}]
         if reply.get("success") is not True or messages[0].get("text") != "catalog-ok":
             raise ValueError("The catalog command failed")
-        return [json.loads(line) for line in result.read_text(encoding="utf-8").splitlines()]
+        return json.loads(result.read_text(encoding="utf-8"))
     finally:
         if process is not None:
             with contextlib.suppress(OSError):

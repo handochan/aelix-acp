@@ -21,6 +21,8 @@ def chunk(text):
 
 class LiveHistoryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # Some tests compare stderr. asyncio's debug mode writes there about every step over 0.1 s.
+        asyncio.get_running_loop().slow_callback_duration = 60
         directory = self.enterContext(TemporaryDirectory())
         self.server = Server(SimpleNamespace(state_dir=directory, profile="coding"))
         self.addCleanup(self.server.db.close)

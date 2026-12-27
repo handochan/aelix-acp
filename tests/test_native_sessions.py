@@ -1,41 +1,164 @@
 """Sessions created by the terminal client: listing, opening and returning them."""
 import asyncio
 import base64
+import contextlib
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from native_support import EXECUTABLE, NativeSessions
+from aelix_acp import catalog
 from aelix_acp.runtime import native_sessions
+from aelix_acp.runtime.leases import acquire
 from aelix_acp.runtime.store import open_store
-from aelix_acp.wire.errors import SESSION_LOCKED
+from aelix_acp.server import Server
+from aelix_acp.wire.errors import ProtocolError, SESSION_LOCKED
 
 NATIVE = {"_meta": {native_sessions.META: 1}}
+HEADER = {"type": "session", "version": 3, "timestamp": "2026-01-01T00:00:00.000Z"}
 
 
-class CatalogIndexTests(unittest.TestCase):
+def message(identifier, parent, text, timestamp="2026-01-02T00:00:00.000Z"):
+    return {"type": "message", "id": identifier, "parentId": parent, "timestamp": timestamp,
+            "message": {"role": "user", "content": [{"type": "text", "text": text}], "timestamp": 0}}
+
+
+def write(filename, workspace, *entries, **header):
+    header = {**HEADER, "id": filename.stem, "cwd": str(workspace), **header}
+    filename.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in (header, *entries)), encoding="utf-8")
+
+
+class CatalogIndexTests(unittest.IsolatedAsyncioTestCase):
+    folder = Path(__file__).resolve().parent
+
+    def entry(self, **change):
+        return {"id": "native", "file": str(self.folder / "a.jsonl"), "cwd": str(self.folder), "title": "Title",
+                "updated": 7, "stamp": "1:2", **change}
+
     def test_only_sessions_native_can_reopen_here_are_offered(self):
-        root = Path(__file__).resolve().parent
-        entry = {"id": "native", "file": str(root / "a.jsonl"), "cwd": str(root), "title": "Title", "updated": 7, "stamp": "1:2"}
-        self.assertEqual(native_sessions.index_row(entry, {}),
-                         ("native", entry["file"], str(root), "Title", 7, "1:2", True))
-        file = os.path.realpath(entry["file"])
+        self.assertEqual(native_sessions.index_row(self.entry(), {}),
+                         ("native", str(self.folder / "a.jsonl"), str(self.folder), "Title", 7, "1:2", True))
+        file = os.path.realpath(self.folder / "a.jsonl")
         # An ACP session has its own ID. An adopted one kept the native ID.
-        for created, offered in (({file: "acp-id"}, False), ({file: "native"}, True)):
-            self.assertIs(native_sessions.index_row(entry, created)[-1], offered)
-        for change in ({"title": None}, {"cwd": str(root / "missing")}):
-            self.assertIs(native_sessions.index_row({**entry, **change}, {})[-1], False)
-        self.assertEqual(native_sessions.index_row({**entry, "title": "a\ud800"}, {})[3], "a?")
-        self.assertIsNone(native_sessions.index_row({**entry, "file": "/tmp/\udcff.jsonl"}, {}))
+        for owners, offered in (({"acp-id"}, False), ({"native"}, True), ({"native", "acp-id"}, False)):
+            self.assertIs(native_sessions.index_row(self.entry(), {file: owners})[-1], offered)
+        for change in ({"title": None}, {"cwd": str(self.folder / "missing")}, {"cwd": "."}, {"id": ""},
+                       {"id": "x" * 129}, {"id": "a\nb"}, {"id": "\x1b[31m"}, {"id": "세션"}):
+            self.assertIs(native_sessions.index_row(self.entry(**change), {})[-1], False, change)
+        self.assertEqual(native_sessions.index_row(self.entry(title="a\ud800"), {})[3], "a?")
+        self.assertIsNone(native_sessions.index_row(self.entry(file="/tmp/\udcff.jsonl"), {}))
+        for updated, stored in ((-5, 0), (10**15, native_sessions.LATEST)):
+            self.assertEqual(native_sessions.index_row(self.entry(updated=updated), {})[4], stored)
+
+    def test_a_request_is_exact(self):
+        self.assertFalse(native_sessions.requested({}))
+        self.assertFalse(native_sessions.requested({"_meta": {"other": 1}}))
+        self.assertTrue(native_sessions.requested(NATIVE))
+        for metadata in ("x", {native_sessions.META: 2}, {native_sessions.META: True}, {native_sessions.META: None}):
+            with self.subTest(metadata=metadata), self.assertRaises(ProtocolError) as error:
+                native_sessions.requested({"_meta": metadata})
+            self.assertEqual(error.exception.code, -32602)
+
+    async def test_a_failed_open_keeps_the_record_of_the_adapter_that_serves_the_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = str(Path(directory).resolve())
+            server = Server(SimpleNamespace(state_dir=directory, profile="coding", aelix=str(Path(folder, "no-aelix"))))
+            self.addCleanup(server.db.close)
+            Path(folder, "native.jsonl").touch()
+            row = native_sessions.index_row(self.entry(file=str(Path(folder, "native.jsonl")), cwd=folder), {})
+            native_sessions.replace(server.db, [row])
+            params = {"sessionId": "native", "cwd": folder, "mcpServers": []}
+            for served in (False, True):
+                refusal = self.assertRaises(ProtocolError) if served else self.assertRaises(FileNotFoundError)
+                with acquire(directory, "native") if served else contextlib.nullcontext(), refusal as error:
+                    await server.dispatch("session/load", params)
+                self.assertEqual(getattr(error.exception, "code", None) == SESSION_LOCKED, served)
+                kept = server.db.execute("SELECT 1 FROM sessions WHERE id='native'").fetchone()
+                self.assertEqual(kept is not None, served)
+
+    async def test_sessions_that_acp_creates_during_a_scan_are_left_out(self):
+        """A fork stores its history before its session row, and a listing can run in between."""
+        with tempfile.TemporaryDirectory() as directory:
+            server = Server(SimpleNamespace(state_dir=directory, profile="coding"))
+            self.addCleanup(server.db.close)
+            files = {name: str(Path(directory) / f"{name}.jsonl") for name in ("fork", "new", "terminal")}
+
+            async def scan(args, known):
+                with server.db:
+                    server.db.execute("INSERT INTO pending_forks VALUES('acp-1','parent','fork',?)", (files["fork"],))
+                    server.db.execute("INSERT INTO sessions VALUES('acp-2',?,'coding',?,'new',1)", (directory, files["new"]))
+                return {"complete": False, "rows": [self.entry(id=name, file=file) for name, file in files.items()]}
+            with mock.patch.object(native_sessions, "scan", scan):
+                listed = await server.dispatch_request("session/list", NATIVE)
+            self.assertEqual([row["sessionId"] for row in listed["sessions"]], ["terminal"])
+            self.assertEqual(listed["_meta"], {native_sessions.META: {"complete": False}})
+
+
+@unittest.skipUnless(EXECUTABLE, "Set AELIX_ACP_TEST_AELIX to a runtime-control-v1 Aelix executable")
+class CatalogScanTests(unittest.IsolatedAsyncioTestCase):
+    """The scan itself, run here with the pinned native release's library."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.sessions = self.root / "sessions"
+        (self.sessions / "--project--").mkdir(parents=True)
+
+    def path(self, name):
+        return self.sessions / "--project--" / f"{name}.jsonl"
+
+    async def scan(self, known=None, seconds=60):
+        rows, complete = await catalog.scan(str(self.sessions), known or {}, seconds)
+        return [row["id"] for row in rows], complete
+
+    async def test_a_damaged_file_does_not_hide_the_others(self):
+        write(self.path("good"), self.root, message("m1", None, "질문"))
+        nested = '{"a":' * 60000 + "1" + "}" * 60000
+        name = {"type": "session_info", "id": "n", "parentId": "m1", "timestamp": "2026-01-03T00:00:00.000Z"}
+        self.path("not-text").write_bytes(b"\xff\xfe{}\n")
+        self.path("no-lines").write_bytes(b"{" + b" " * 200_000)
+        self.path("header-only-link").symlink_to(self.root / "missing.jsonl")
+        write(self.path("deep"), self.root, message("m1", None, "x" * 1_200_000), {**name, "name": "NESTED"})
+        deep = self.path("deep")
+        deep.write_text(deep.read_text(encoding="utf-8").replace('"NESTED"', nested), encoding="utf-8")
+        (self.root / "outside").mkdir()
+        write(self.root / "outside/linked.jsonl", self.root, message("m1", None, "다른 폴더"))
+        self.path("linked").symlink_to(self.root / "outside/linked.jsonl")
+        (self.sessions / "--link--").symlink_to(self.root / "outside", target_is_directory=True)
+        (self.sessions / "stray.jsonl").write_text("x", encoding="utf-8")
+        if os.name != "nt" and os.geteuid():
+            write(self.path("locked"), self.root, message("m1", None, "권한 없음"))
+            self.path("locked").chmod(0)
+            (self.sessions / "--locked--").mkdir(mode=0)
+            self.addCleanup((self.sessions / "--locked--").chmod, 0o700)
+        found, complete = await self.scan()
+        self.assertTrue(complete)
+        self.assertIn("good", found)
+        self.assertLessEqual(set(found), {"good", "deep"})
+
+    async def test_a_scan_that_runs_out_of_time_says_so_and_keeps_known_facts(self):
+        for name in ("read", "unread"):
+            write(self.path(name), self.root, message("m1", None, "질문"))
+        stat = self.path("read").stat()
+        known = {str(self.path("read")): [f"{stat.st_size}:{stat.st_mtime_ns}", "read", str(self.root), "Title", 1]}
+        self.assertEqual(await self.scan(known, seconds=0), (["read"], False))
+        found, complete = await self.scan(known)
+        self.assertEqual((sorted(found), complete), (["read", "unread"], True))
 
 
 @unittest.skipUnless(EXECUTABLE, "Set AELIX_ACP_TEST_AELIX to a runtime-control-v1 Aelix executable")
 class NativeSessionListTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
     async def listed(self, **params):
         result = await self.client.request("session/list", {**NATIVE, **params}, timeout=90)
+        self.assertEqual(result["_meta"], {native_sessions.META: {"complete": True}})
         return result["sessions"]
+
+    async def standard(self):
+        return [row["sessionId"] for row in (await self.client.request("session/list", {}))["sessions"]]
 
     def cli_files(self):
         return sorted((self.root / "home/.aelix/sessions").glob("*/*.jsonl"), key=os.path.getmtime)
@@ -60,8 +183,7 @@ class NativeSessionListTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
                          (native_id, str(self.workspace), "터미널에서 시작한 질문"))
         self.assertNotIn(str(self.root / "home"), json.dumps(found, ensure_ascii=False))
         # The standard list still holds only what ACP serves.
-        standard = await self.client.request("session/list", {})
-        self.assertEqual([row["sessionId"] for row in standard["sessions"]], [own])
+        self.assertEqual(await self.standard(), [own])
 
         with self.assertRaisesRegex(RuntimeError, "does not match this workspace"):
             await self.client.request("session/load", {**self.open_params(native_id), "cwd": str(self.root)})
@@ -97,6 +219,7 @@ class NativeSessionListTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
                 await self.client.request("session/load", self.open_params(found["sessionId"]), timeout=120)
             error = json.loads(str(error.exception))
             self.assertEqual((error["code"], error["data"]["lockedBy"]), (SESSION_LOCKED, "native"))
+            self.assertEqual(await self.standard(), [])
         finally:
             holder.stdin.close()
             await asyncio.wait_for(holder.wait(), 30)
@@ -107,39 +230,40 @@ class NativeSessionListTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
         other.mkdir()
         for text in ("먼저 만든 세션", "나중에 만든 세션"):
             await self.cli("--print", text)
-        older, newer = self.cli_files()
-
-        def write(filename, workspace, entries):
-            header = {"type": "session", "version": 3, "id": filename.stem, "timestamp": "2026-01-01T00:00:00.000Z", "cwd": str(workspace)}
-            filename.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in (header, *entries)), encoding="utf-8")
-
-        def message(identifier, parent, text):
-            return {"type": "message", "id": identifier, "parentId": parent, "timestamp": "2026-01-02T00:00:00.000Z",
-                    "message": {"role": "user", "content": [{"type": "text", "text": text}], "timestamp": 0}}
-
-        folder = older.parent
+        folder = self.cli_files()[0].parent
         named = {"type": "session_info", "id": "n1", "parentId": "m1", "timestamp": "2026-01-03T00:00:00.000Z", "name": "저장한 이름"}
-        write(folder / "named.jsonl", other, [message("m1", None, "첫 질문"), named])
+        write(folder / "named.jsonl", other, message("m1", None, "첫 질문"), named)
         # Too large for native's decoding rule, so its name is found by a scan.
-        write(folder / "large.jsonl", other, [message("m1", None, "x" * 1_200_000), named])
-        write(folder / "empty.jsonl", self.workspace, [])
-        write(folder / "gone.jsonl", self.root / "deleted folder", [message("m1", None, "없는 폴더")])
+        write(folder / "large.jsonl", other, message("m1", None, "x" * 1_200_000), named)
+        write(folder / "empty.jsonl", self.workspace)
+        write(folder / "gone.jsonl", self.root / "deleted folder", message("m1", None, "없는 폴더"))
+        # A time after the last one that a date can hold.
+        write(folder / "late.jsonl", other, message("m1", None, "먼 미래", "9999-12-31T23:59:59-14:00"))
 
-        rows = await self.listed()
+        late, *rows = await self.listed()
+        self.assertEqual((late["sessionId"], late["updatedAt"]), ("late", "9999-12-31T23:59:59+00:00"))
         self.assertEqual([(row["title"], row["cwd"]) for row in rows[:2]],
                          [("나중에 만든 세션", str(self.workspace)), ("먼저 만든 세션", str(self.workspace))])
         self.assertEqual({(row["sessionId"], row["title"], row["cwd"]) for row in rows[2:]},
                          {("named", "저장한 이름", str(other)), ("large", "저장한 이름", str(other))})
         self.assertEqual({row["updatedAt"] for row in rows[2:]}, {"2026-01-03T00:00:00+00:00"})
-        self.assertEqual({row["sessionId"] for row in await self.listed(cwd=str(other))}, {"named", "large"})
+        self.assertEqual({row["sessionId"] for row in await self.listed(cwd=str(other))}, {"named", "large", "late"})
 
         # An unchanged file keeps its facts. A changed one is read again.
         with open_store(self.root / "state") as db:
             db.execute("UPDATE native_sessions SET title='kept' WHERE id IN ('named', 'large')")
         db.close()
-        write(folder / "named.jsonl", other, [message("m1", None, "바뀐 질문")])
+        write(folder / "named.jsonl", other, message("m1", None, "바뀐 질문"))
         titles = {row["sessionId"]: row["title"] for row in await self.listed(cwd=str(other))}
-        self.assertEqual(titles, {"named": "바뀐 질문", "large": "kept"})
+        self.assertEqual(titles, {"named": "바뀐 질문", "large": "kept", "late": "먼 미래"})
+
+        # Only an offered session can be opened, and a failed open leaves nothing behind.
+        (folder / "named.jsonl").unlink()
+        for identifier, workspace in (("empty", self.workspace), ("named", other)):
+            with self.assertRaises(RuntimeError):
+                await self.client.request("session/load", {
+                    "sessionId": identifier, "cwd": str(workspace), "mcpServers": []}, timeout=120)
+            self.assertEqual(await self.standard(), [])
 
     async def test_pages_come_from_one_scan(self):
         with open_store(self.root / "state") as db:

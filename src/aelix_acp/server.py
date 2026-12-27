@@ -88,6 +88,7 @@ class Server:
         self.pending_stop_sessions = {}
         self.starting_ids = set()
         self.native_sessions_lock = asyncio.Lock()
+        self.native_sessions_complete = False
         self.pending = {}
         self.manual_requests = {}
         self.response_limits = {}
@@ -612,9 +613,17 @@ class Server:
                 raise ProtocolError("Session is already starting", -32000)
             registered = session_id in self.sessions or self.db.execute(
                 "SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone()
-            if not registered and method == "session/load" and isinstance(params.get("cwd"), str):
-                registered = await write_store(self.args.state_dir, native_sessions.adopt, session_id,
-                                               str(Path(params["cwd"]).expanduser().resolve()), self.args.profile)
+            if not registered and method == "session/load" and isinstance(params.get("cwd"), str) and await write_store(
+                    self.args.state_dir, native_sessions.adopt, session_id,
+                    str(Path(params["cwd"]).expanduser().resolve()), self.args.profile):
+                try:
+                    with acquire_lease(self.args.state_dir, session_id, purpose="activity"):
+                        return await self.dispatch_request(method, params)
+                except BaseException:
+                    # Another adapter can have opened it meanwhile. That one holds the lease and the record.
+                    with contextlib.suppress(ProtocolError), acquire_lease(self.args.state_dir, session_id):
+                        await write_store(self.args.state_dir, native_sessions.release, session_id)
+                    raise
             if registered:
                 action = params.get("action")
                 selection_write = (live is not None and method == "_aelix/manage"
@@ -835,7 +844,7 @@ class Server:
             return {}
         if method == "session/list":
             table, clauses, values = "sessions", ["profile=?"], [self.args.profile]
-            if native_sessions.requested(params):
+            if native := native_sessions.requested(params):
                 table, clauses, values = "native_sessions", ["offered"], []
                 if not params.get("cursor"):
                     await native_sessions.refresh(self)
@@ -862,6 +871,8 @@ class Server:
             if len(rows) > 100:
                 row = rows[99]
                 result["nextCursor"] = base64.urlsafe_b64encode(json.dumps([row[3], row[0]]).encode()).decode().rstrip("=")
+            if native:
+                result["_meta"] = {native_sessions.META: {"complete": self.native_sessions_complete}}
             return result
         if method == "session/prompt":
             session = self.session(params)

@@ -4,6 +4,7 @@ Loaded into a worker that has no session of its own. It reads the native
 session folder with native's own code. It never opens, locks or writes a
 session, and it never sees a prompt.
 """
+import contextlib
 import hmac
 import json
 import os
@@ -11,6 +12,8 @@ import time
 
 # Native decides and labels a larger file without decoding all of it.
 DECODED_BYTES = 1024 * 1024
+# Native's own bound for the header line.
+HEADER_BYTES = 64 * 1024
 TITLE_CELLS = 200
 SAVED_NAME = b'"session_info"'
 
@@ -30,51 +33,79 @@ def saved_name(filename):
     return name.strip() if isinstance(name, str) else None
 
 
-def describe(meta, size):
-    """The title and last use of one session. A session without a conversation has no title."""
+async def describe(filename, size):
+    """The ID, folder, title and last use of one session. Without a conversation it has no title."""
+    from aelix_agent_core.session.fs import LocalFileSystem
+    from aelix_agent_core.session.jsonl_storage import load_jsonl_session_metadata
     from aelix_coding_agent.cli import session_labels
 
+    with open(filename, "rb") as stream:
+        if not stream.readline(HEADER_BYTES).endswith(b"\n"):
+            raise ValueError("The file has no session header")
+    meta = await load_jsonl_session_metadata(LocalFileSystem(), filename)
     if not session_labels.with_conversation([meta]):
-        return None, 0
-    name = session_labels.session_display_name(meta.path) if size <= DECODED_BYTES else saved_name(meta.path)
-    title = name or session_labels.first_user_message(meta.path) or ""
-    return session_labels.short_field(title, TITLE_CELLS), int(session_labels.session_activity_epoch(meta) or 0)
+        return meta.id, meta.cwd, None, 0
+    name = session_labels.session_display_name(filename) if size <= DECODED_BYTES else saved_name(filename)
+    title = name or session_labels.first_user_message(filename) or ""
+    return meta.id, meta.cwd, session_labels.short_field(title, TITLE_CELLS), int(session_labels.session_activity_epoch(meta) or 0)
 
 
-async def scan(known, seconds):
-    """Yield every session file, newest first. `known` holds the facts of files read before."""
-    from aelix_agent_core.session.jsonl_repo import JsonlSessionRepo
-    from aelix_coding_agent.cli.config import get_session_dir
+def children(folder):
+    with contextlib.suppress(OSError), os.scandir(folder) as entries:
+        return list(entries)
+    return []
 
-    deadline = time.monotonic() + seconds
+
+def session_files(root):
+    """Native's session files as (modified, size, path), newest first. Links are left out, as they can lead elsewhere."""
     found = []
-    for meta in await JsonlSessionRepo(sessions_root=get_session_dir()).list():
-        try:
-            stat = os.stat(meta.path)
-        except OSError:
-            continue
-        found.append((stat.st_mtime_ns, stat.st_size, meta))
-    for modified, size, meta in sorted(found, key=lambda row: row[0], reverse=True):
+    for folder in children(root):
+        for file in children(folder.path) if folder.is_dir(follow_symlinks=False) else ():
+            with contextlib.suppress(OSError):
+                if file.name.endswith(".jsonl") and file.is_file(follow_symlinks=False):
+                    stat = os.lstat(file.path)
+                    found.append((stat.st_mtime_ns, stat.st_size, file.path))
+    return sorted(found, reverse=True)
+
+
+async def scan(root, known, seconds):
+    """Describe every session file. `known` holds the facts of files read before.
+
+    Return the rows and whether all files were read. A file that cannot be read
+    is left out: one damaged file must not hide the other sessions.
+    """
+    deadline = time.monotonic() + seconds
+    rows, complete = [], True
+    for modified, size, filename in session_files(root):
         stamp = f"{size}:{modified}"
-        facts = known.get(meta.path)
+        facts = known.get(filename)
         if facts is None or facts[0] != stamp:
             if time.monotonic() >= deadline:
-                continue  # The next scan keeps today's facts and reads this one.
-            facts = [stamp, *describe(meta, size)]
-        yield {"id": meta.id, "file": meta.path, "cwd": meta.cwd, "stamp": stamp, "title": facts[1], "updated": facts[2]}
+                complete = False
+                continue
+            try:
+                facts = [stamp, *await describe(filename, size)]
+            except Exception:
+                continue
+        rows.append(dict(zip(("stamp", "id", "cwd", "title", "updated"), facts), file=filename))
+    return rows, complete
 
 
 def setup(aelix):
     request = json.loads(os.environ.pop("AELIX_ACP_CATALOG"))
 
     async def catalog(args, ctx):
+        from aelix_coding_agent.cli.config import get_session_dir
+
         if not hmac.compare_digest(args.encode(), request["nonce"].encode()):
             raise ValueError("The catalog command requires its startup authorization")
         with open(request["known"], encoding="utf-8") as stream:
             known = json.load(stream)
+        # The repository's default, when no folder is configured.
+        root = get_session_dir() or os.path.expanduser("~/.aelix/sessions")
+        rows, complete = await scan(root, known, request["seconds"])
         with open(request["result"], "x", encoding="utf-8") as stream:
-            async for row in scan(known, request["seconds"]):
-                stream.write(json.dumps(row) + "\n")
+            json.dump({"rows": rows, "complete": complete}, stream)
         return "catalog-ok"
 
     aelix.register_command("aelix-acp-catalog", description="List native sessions for ACP", handler=catalog)
