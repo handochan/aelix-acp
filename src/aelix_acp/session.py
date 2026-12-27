@@ -27,7 +27,7 @@ from .wire.process import terminate_owned
 from .stdio import write_diagnostic
 from .wire.transport import encode_frame
 from . import image_policy
-from .runtime import (native_frames, native_history, profile_reselection, session_instructions, session_lock,
+from .runtime import (native_frames, native_history, profile_reselection, session_lock,
                       session_relay, studio_selections, transcript)
 from .runtime.controls import SessionControls, MODE_IDS
 from .runtime.context import SessionContext
@@ -40,6 +40,7 @@ from .runtime.commands import (ALIASES, BUILTINS, PRIVATE_NATIVE_COMMANDS, SELEC
 from .runtime.extensions import extension_reference
 from .runtime.studio_resources import StudioResources, tool_lock_key
 from .runtime.managed_extensions import managed_preferences
+from .runtime.session_instructions import arguments as instruction_arguments
 from .runtime.leases import acquire as acquire_lease, lease_path
 from .runtime.subagents import SubagentTracker
 from .runtime.children import (CHILD_META, END_STATUS, NESTED_TOOL_CALLS, NOTICES, SYNTHETIC_PREFIX, TOOL_STATUS,
@@ -343,7 +344,7 @@ class Session:
         args = [self.server.args.aelix, *launch_prefix, "--mode", "rpc", "--offline", "--no-extensions",
                 "--permission-mode", self.launch_mode,
                 "--append-system-prompt-file", str(PACKAGE / "profiles" / f"{self.server.args.profile}.md"),
-                *session_instructions.arguments(self.instructions, self.socket_dir)]
+                *instruction_arguments(self.instructions, self.socket_dir)]
         if self.startup_lock is not None:
             args += [f"{session_lock.WRITER_FLAG}=studio", f"{session_lock.ERROR_FLAG}={self.startup_lock.nonce}"]
         args += ["--agents" if self.agents_enabled else "--no-agents"]
