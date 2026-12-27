@@ -206,29 +206,50 @@ relay lists. A change retires the open pages.
 `set` uses the same stored override, restart, verification and recovery as
 `_aelix/manage`, under the relay's write rules: an idle session, a UUIDv7 `requestId`,
 one result for repeated requests, and `requests/lookup`. An accepted change is in force
-when the reply arrives, so the next prompt uses it. The binding stays the same while the
-worker is replaced. During that time a lookup returns `pending`, the list returns
-`unreadable`, and another write returns `busy`. A request with an older binding returns
-`-33102` and changes nothing.
+when the reply arrives, so the next prompt uses it. A request with an older binding
+returns `-33102` and changes nothing.
+
+The binding stays the same while the worker is replaced. During that time a lookup returns
+`pending`, the list returns `unreadable`, and another `set` returns `busy`. The other relay
+methods need the worker and return `-33102` until it runs again.
+
+The restart ends what the worker runs in the background. `set` refuses while delegated
+agents are running. Native gives an RPC client no list of background commands that `bash`
+started, so ACP cannot refuse for those, and the card says that they stop.
 
 `inherit` returns to the default in the adapter's own snapshot. `defaultEnabled` shows
 that default. An app default that changed later applies when the next adapter starts.
 
 Each change needs one manual card with the purpose `extension-override`
 ([manual approval v1](studio-integration.md#studio-manual-approval-v1)), in Ask and in
-Yolo sessions. An unchanged value needs no card and does not restart the worker.
+Yolo sessions. An unchanged value needs no card and does not restart the worker. The card
+shows whether the setting enables the extension before and after the change. The list shows
+whether the worker loaded it.
 
 A refusal is `{accepted:false,reason}` with these reasons.
 
 | `reason` | Meaning |
 |---|---|
 | `busy` | A turn, another write or a worker change is running. With `detail:"children-running"`, delegated agents are still running and the restart would end them. |
-| `extension-unavailable` | The ID is not in the snapshot, and the session has no override to clear for it. |
-| `profile-changed` | The recorded profile no longer matches its file. A restart could not restore it, so nothing was changed. Choose the profile again first. |
+| `extension-unavailable` | The ID is not in the snapshot. A saved override for such an ID can only be cleared, with `inherit`. |
+| `profile-changed` | The session's profile is missing, or its file changed since it was recorded. A restart could not restore it, so nothing was changed. Choose the profile again first. |
 | `consent-required` | `cause` is `declined`, `cancelled` or `unanswered`. Nothing was changed. |
-| `apply-failed` | The restart did not succeed. `override` is the saved value. `recovered` tells whether the previous worker selection runs again. `code` is a reason from the errors above, `cancelled` after Stop, or `restart_failed`. `failedExtensionId` names the extension that failed verification, or is `null`. |
+| `apply-failed` | The restart did not succeed. `override` is the saved value. `recovered` tells whether the previous worker selection runs again. `code` is one of the codes below. `failedExtensionId` names the extension that failed verification, or is `null`. |
 | `dedup-capacity` | The binding's receipts are full. |
 | `unreadable`, `cursor-stale`, `result-too-large` | List refusals, as for the other relay lists. |
+
+| `code` | Meaning |
+|---|---|
+| `load_failed` | Loading the extension raised an error. |
+| `not_registered` | The worker does not list the extension. |
+| `activation_failed` | Native reported a problem with the pack. |
+| `activation_unverified` | Native did not report the pack exactly once, so its state is not known. |
+| `unexpectedly_loaded` | The worker loaded an extension that is off. |
+| `cancelled` | Stop ended the change. |
+| `restart_failed` | The worker did not start, for any other reason. |
+
+The first five are also the `reason` of a row in `state:"error"`. A change is not refused
+because of an extension that already failed before it, unless it is the one being changed.
 
 With `recovered:false` the session is closed and its binding is refused. Open the
 conversation again. The saved override in the reply is what that start uses.
@@ -250,7 +271,9 @@ selection before persisting the override in `sessions.sqlite3`. Selected
 extensions must be active or registered for on-demand activation. Unselected
 extensions must be absent. If any entry fails verification, ACP reopens with
 the previous preferences and verifies registration of every managed extension selected
-by that configuration. If the candidate exits before commit admission, the
+by that configuration. An extension that already failed before the change does not have to
+load, unless it is the one that the change turns on. ACP reads which ones failed before it
+asks for approval. If the candidate exits before commit admission, the
 write rolls back. If it exits after commit and before registration, ACP reports
 `session_worker_closed_after_commit` as the reason and recovers the committed
 selection. If startup or registration fails during recovery,

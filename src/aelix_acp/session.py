@@ -263,7 +263,7 @@ class Session:
         self.live_history = LiveHistory(server.args.state_dir, self.id)
         self.publication_lock = asyncio.Lock()
         self._pending_extension_change = None
-        self._verifying_extension_recovery = False
+        self._known_failures = None  # Set while an extension change is verified (ManagedExtensions.verify_start).
         self.restore_launch_preferences()
         self.analytics_project = Path(cwd) if (Path(cwd) / "analytics.json").is_file() else None
 
@@ -545,9 +545,7 @@ class Session:
             await self.selector_startup(nonce, "finish")
         snapshot = None
         if managed is not None:
-            snapshot = await managed.verify_start(
-                self, require_complete=managed_change is not None or self._verifying_extension_recovery,
-            )
+            snapshot = await managed.verify_start(self, known_failures=self._known_failures)
         if fork_source is None and managed_change is None:
             await self.save(live=True)
         else:
@@ -1777,7 +1775,10 @@ class Session:
     async def apply_extension_override(self, change):
         # The caller holds the mutation lock. Only this restart may use the
         # candidate. A recovery restart always reloads durable preferences.
+        # An extension that already failed counts against neither of them,
+        # except when it is the one that the candidate changes.
         self._pending_extension_change = change
+        self._known_failures = change.failing - {change.extension_id}
         try:
             return await self.restart(preserve_history=True)
         except (Exception, asyncio.CancelledError) as failure:
@@ -1787,14 +1788,12 @@ class Session:
                 raise  # Adapter shutdown.
             data = getattr(failure, "data", None) or {}
             recovered = False
-            self._verifying_extension_recovery = True
+            self._known_failures = change.failing
             try:
                 await self.restart(preserve_history=True)
                 recovered = True
             except Exception as recovery_error:
                 write_diagnostic(f"[aelix-acp] Extension selection recovery failed: {type(recovery_error).__name__}")
-            finally:
-                self._verifying_extension_recovery = False
             details = {
                 "kind": "managed_extension_change_failed", "extensionId": change.extension_id,
                 "reason": "cancelled" if cancelled else data.get("reason") or data.get("kind") or "restart_failed",
@@ -1806,6 +1805,8 @@ class Session:
                 "Extension change was cancelled" if cancelled else "Could not apply the managed extension override",
                 -32003 if cancelled else -32004, details,
             ) from failure
+        finally:
+            self._known_failures = None
 
     async def recover_after_compaction(self, *, preserve_cancellation=False):
         if not self.compaction_recovery_needed:

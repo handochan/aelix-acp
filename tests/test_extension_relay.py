@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 from aelix_acp.runtime import extension_relay, manual_approval, profile_reselection, session_relay
 from aelix_acp.runtime.managed_extensions import read_launch
 from aelix_acp.runtime.store import load_preferences, save_preferences
+from aelix_acp.runtime.studio_resources import TOO_LARGE
 from aelix_acp.server import Server, Session
 from aelix_acp.wire.errors import BackendError, ProtocolError
 from aelix_acp.wire.transport import encode_frame
@@ -103,7 +104,7 @@ class OverrideRelayTests(unittest.IsolatedAsyncioTestCase):
             if planned is not None:
                 session.extension_overrides = planned.overrides
             self.worker(session.extension_overrides)
-            status = await self.managed.verify_start(session, require_complete=True)
+            status = await self.managed.verify_start(session, known_failures=session._known_failures)
             with server.db:
                 save_preferences(server.db, session.id, {**saved, "extensionOverrides": session.extension_overrides})
             if planned is not None and self.exits_after_commit:
@@ -126,9 +127,12 @@ class OverrideRelayTests(unittest.IsolatedAsyncioTestCase):
         self.cards.append(frame)
         self.card_sent.set()
         if self.outcome is not None:
-            nonce = frame["params"]["_meta"][manual_approval.META_KEY]["nonce"]
-            self.server.pending[frame["id"]].set_result({
-                "outcome": self.outcome, "_meta": {manual_approval.META_KEY: {"nonce": nonce}}})
+            self.answer(frame, self.outcome)
+
+    def answer(self, card, outcome):
+        nonce = card["params"]["_meta"][manual_approval.META_KEY]["nonce"]
+        self.server.pending[card["id"]].set_result({
+            "outcome": outcome, "_meta": {manual_approval.META_KEY: {"nonce": nonce}}})
 
     def post(self, case):
         case = CASES[case]
@@ -291,6 +295,19 @@ class OverrideRelayTests(unittest.IsolatedAsyncioTestCase):
         resources.inspect = AsyncMock(return_value=dict(resources.recorded))
         await self.assert_result("set-off")
 
+    async def test_a_profile_saved_by_name_only_has_to_exist(self):
+        self.session.controls.capabilities["activeAgent"] = "quiet"
+        resources = self.session.studio_resources
+        resources.inspect = AsyncMock(return_value=None)
+        await self.assert_untouched("profile-changed")
+        resources.inspect.assert_awaited_once_with("quiet", revision_bound=False)
+        # A restart selects it by name, whatever its file holds now.
+        for current in ({"ref": {"name": "quiet"}}, TOO_LARGE):
+            with self.subTest(current=current):
+                self.relay.receipts.clear()
+                resources.inspect = AsyncMock(return_value=current)
+                self.assertTrue((await self.call("set-off" if current is not TOO_LARGE else "set-inherit"))["accepted"])
+
     # === approval ===
 
     async def test_every_answer_but_allow_once_leaves_the_worker_alone(self):
@@ -363,6 +380,80 @@ class OverrideRelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([planned is None for planned in self.restarts], [False, True])
         await self.assert_result("list")
 
+    async def test_an_extension_that_did_not_load_before_the_change_does_not_fail_it(self):
+        self.broken = {NOTES}
+        await self.assert_result("set-on")
+        self.assertEqual([planned is None for planned in self.restarts], [False])
+        states = {row["extensionId"]: (row["state"], row["reason"]) for row in (await self.call("list"))["extensions"]}
+        self.assertEqual((states[CALENDAR], states[NOTES]), (("active", None), ("error", "load_failed")))
+
+    async def test_failing_extensions_can_be_turned_off_one_after_the_other(self):
+        await self.assert_result("set-on")
+        self.broken = {NOTES, CALENDAR}
+        self.restarts.clear()
+        await self.assert_result("set-off")
+        payload = {**CASES["set-on"]["post"]["payload"], "value": "off", "requestId": "019aa123-0001-7000-8000-000000000198"}
+        self.assertEqual((await self.call("set-on", payload=payload))["extension"]["state"], "disabled")
+        self.assertEqual([planned is None for planned in self.restarts], [False, False])
+
+    async def test_a_worker_that_cannot_be_read_refuses_the_change_before_it_asks(self):
+        for failure in (BackendError("private native text", "aelix_control"), KeyError("extensions")):
+            with self.subTest(failure=type(failure).__name__):
+                self.relay.receipts.clear()
+                before = self.overrides()
+                self.session.rpc.side_effect = failure
+                reply = await self.call("set-off", wire=True)
+                self.assertEqual(reply["error"]["code"], -32603)
+                self.assertNotIn("private native text", json.dumps(reply))
+                self.assertEqual((self.overrides(), self.restarts, self.cards), (before, [], []))
+                # Nothing was started, so the next change is not held back by an unknown outcome.
+                self.assertFalse(self.session.studio_resources.uncertain)
+                self.session.rpc.side_effect = self.native
+        await self.assert_result("set-on")
+
+    async def test_nothing_is_asked_of_the_old_worker_after_the_approval(self):
+        self.outcome = None
+        change = asyncio.create_task(self.call("set-off"))
+        await self.card_sent.wait()
+        self.session.rpc.side_effect = lambda *args, **kwargs: self.fail("read after the approval")
+        restart = self.session.restart
+
+        async def replaced(**kwargs):
+            self.session.rpc.side_effect = self.native
+            return await restart(**kwargs)
+
+        self.session.restart = replaced
+        self.answer(self.cards[0], ALLOW)
+        self.assertEqual(await change, CASES["set-off"]["result"])
+
+    async def test_an_ordinary_start_tolerates_a_failing_extension_but_never_one_that_is_off(self):
+        self.broken = {NOTES}
+        rows = {row["extensionId"]: row["state"] for row in (await self.managed.verify_start(self.session))["extensions"]}
+        self.assertEqual(rows[NOTES], "error")
+        self.broken, self.loaded = set(), {CALENDAR: "on"}
+        for known in (None, frozenset({CALENDAR})):
+            with self.subTest(known=known), self.assertRaises(ProtocolError) as refused:
+                await self.managed.verify_start(self.session, known_failures=known)
+            self.assertEqual((refused.exception.data["extensionId"], refused.exception.data["reason"]),
+                             (CALENDAR, "unexpectedly_loaded"))
+
+    async def test_choosing_on_for_a_failing_extension_has_to_load_it(self):
+        self.broken = {NOTES}
+        await self.assert_result("retry-failed")
+        self.assertEqual([planned is None for planned in self.restarts], [False, True])
+        self.assertIs(self.server.sessions[self.session.id], self.session)
+        self.assertIsNone(self.session._known_failures)
+
+    async def test_another_extension_that_fails_only_now_still_fails_the_change(self):
+        change = CASES["set-on"]["post"]["payload"]
+        self.hold = asyncio.Event()
+        task = asyncio.create_task(self.call("set-on", payload=change))
+        await self.starting.wait()
+        self.broken = {NOTES}
+        self.hold.set()
+        result = await task
+        self.assertEqual((result["reason"], result["failedExtensionId"], result["recovered"]), ("apply-failed", NOTES, False))
+
     async def test_stop_during_the_restart_restores_the_previous_worker(self):
         async with self.changing("apply-stopped") as change:
             await self.server.dispatch("session/cancel", {"sessionId": self.session.id})
@@ -380,7 +471,7 @@ class OverrideRelayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_failure_without_a_known_reason_is_named_generically(self):
         self.recovery_error = ProtocolError("private native text", -32603)
-        for reason in (None, "Traceback: private native text", 7):
+        for reason in (None, "Traceback: private native text", 7, "profile_unavailable"):
             with self.subTest(reason=reason):
                 self.server.sessions[self.session.id] = self.session
                 self.worker(self.session.extension_overrides)

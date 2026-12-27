@@ -18,6 +18,9 @@ LIST = "extensions/overrides/list"
 SET = "extensions/overrides/set"
 VALUES = ("inherit", "on", "off")
 UNAVAILABLE = "managed_extension_unavailable"
+# Why `ManagedExtension.state` reports an error. The Studio contract lists them.
+UNEXPECTED = "unexpectedly_loaded"
+FAILURES = ("load_failed", "not_registered", "activation_unverified", "activation_failed", UNEXPECTED)
 VERSION = 1
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}")
 MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", re.ASCII)
@@ -96,7 +99,7 @@ class ManagedExtension:
         )
         if not enabled:
             alias_registered = any(row.get("name") == self.reference for row in resources["extensions"])
-            return ("error", "unexpectedly_loaded") if registered or alias_registered else ("disabled", None)
+            return ("error", UNEXPECTED) if registered or alias_registered else ("disabled", None)
         if any(isinstance(row.get("source"), str) and (
             same_extension(worker_reference, row["source"]) or self.overlaps(row["source"])
         ) for row in resources["extensionErrors"]):
@@ -121,6 +124,7 @@ class ManagedExtension:
 class ManagedChange:
     extension_id: str
     overrides: dict[str, str]
+    failing: frozenset[str]  # Selected extensions that the worker already does not have.
 
 
 @dataclass(frozen=True)
@@ -206,10 +210,17 @@ class ManagedExtensions:
                          "desiredEnabled": False, "state": "unavailable", "reason": "not_installed"})
         return {"generation": self.generation, "extensions": rows}
 
-    async def verify_start(self, session, *, require_complete=False):
+    async def verify_start(self, session, *, known_failures=None):
+        """The status of a new worker, unless it loaded an extension that is off.
+
+        A session opens although a selected extension does not load. While a change is
+        verified, `known_failures` holds those that did not load before it. Every other
+        selected extension has to load then.
+        """
         snapshot = await self.status(session)
         for row in snapshot["extensions"]:
-            if row["state"] == "error" and (require_complete or row["reason"] == "unexpectedly_loaded"):
+            if row["state"] == "error" and (row["reason"] == UNEXPECTED or (
+                    known_failures is not None and row["extensionId"] not in known_failures)):
                 raise ProtocolError(
                     "The worker did not apply the managed extension selection", -32004,
                     {"kind": "managed_extension_not_applied", "extensionId": row["extensionId"],
@@ -223,7 +234,7 @@ class ManagedExtensions:
             return await operation  # Slash commands already have a management task.
         return await run_management_task(session, operation)
 
-    def plan(self, session, extension_id, value):
+    async def plan(self, session, extension_id, value):
         """The change `value` asks of this session, or None when its override is already `value`."""
         if not valid_id(extension_id) or value not in VALUES:
             raise ProtocolError("Expected extensionId and inherit, on, or off")
@@ -238,10 +249,13 @@ class ManagedExtensions:
             overrides.pop(extension_id, None)
         else:
             overrides[extension_id] = value
-        return ManagedChange(extension_id, overrides)
+        # Read before the approval. After it, nothing but the restart itself can fail.
+        status = await self.status(session)
+        failing = frozenset(row["extensionId"] for row in status["extensions"] if row["state"] == "error")
+        return ManagedChange(extension_id, overrides, failing)
 
     async def _set(self, server, session, extension_id, value):
-        change = self.plan(session, extension_id, value)
+        change = await self.plan(session, extension_id, value)
         if change is None:
             return await self.status(session)
         await require_consent(server, session, "Change managed extension",

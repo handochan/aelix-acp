@@ -65,11 +65,13 @@ class NativeExtensionRelayTests(unittest.IsolatedAsyncioTestCase):
                                             adapter_args=("--managed-extensions", str(snapshot)))
         self.addAsyncCleanup(self.client.close)
         self.binding = "binding-" + generation
-        opening = {"cwd": str(self.root), "mcpServers": [], "_meta": {META: {"bindingId": self.binding}}}
         if self.session_id is None:
-            self.session_id = (await self.client.request("session/new", opening, timeout=120))["sessionId"]
+            self.session_id = (await self.client.request("session/new", self.opening(), timeout=120))["sessionId"]
         else:
-            await self.client.request("session/load", {**opening, "sessionId": self.session_id}, timeout=120)
+            await self.client.request("session/load", {**self.opening(), "sessionId": self.session_id}, timeout=120)
+
+    def opening(self):
+        return {"cwd": str(self.root), "mcpServers": [], "_meta": {META: {"bindingId": self.binding}}}
 
     async def relay(self, suffix, payload, *, binding=None):
         params = {"sessionId": self.session_id, "bindingId": binding or self.binding, "payload": payload}
@@ -129,6 +131,13 @@ class NativeExtensionRelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([card["_meta"]["aelix/manualApproval"]["purpose"] for card in self.cards()],
                          ["extension-override"] * 2)
 
+        # Opening the conversation again in the same process gives it a new binding.
+        first, self.binding = self.binding, "binding-reopened"
+        await self.client.request("session/load", {**self.opening(), "sessionId": self.session_id}, timeout=120)
+        self.assertEqual((await self.rows())[CALENDAR], ("on", False, "active"))
+        with self.assertRaisesRegex(RuntimeError, "-33102"):
+            await self.relay(LIST, {}, binding=first)
+
         # A new process with the same app defaults keeps both overrides, and refuses the old binding.
         self.forget()
         await self.adapter("g2", {NOTES: True, CALENDAR: False})
@@ -165,8 +174,21 @@ class NativeExtensionRelayTests(unittest.IsolatedAsyncioTestCase):
             "recovered": True, "failedExtensionId": BROKEN})
         self.assertEqual((await self.rows(), self.loaded()), (before, {"notes"}))
 
+        # An extension that already fails is no reason to refuse the others, or to close the conversation.
+        await self.adapter("g2", {NOTES: True, CALENDAR: False, BROKEN: True})
+        failing = {**before, BROKEN: ("inherit", True, "error")}
+        self.assertEqual(await self.rows(), failing)
+        self.assertTrue((await self.change(NOTES, "off", 3))["accepted"])
+        self.assertEqual(await self.change(BROKEN, "on", 4), {
+            "accepted": False, "reason": "apply-failed", "code": "load_failed", "override": "inherit",
+            "recovered": True, "failedExtensionId": BROKEN})
+        self.assertEqual(await self.rows(), {**failing, NOTES: ("off", True, "disabled")})
+        self.assertTrue((await self.change(BROKEN, "off", 5))["accepted"])
+        self.assertTrue((await self.change(NOTES, "inherit", 6))["accepted"])
+        before = await self.rows()
+
         self.forget()
-        async with self.held("calendar", self.change(CALENDAR, "on", 3)) as change:
+        async with self.held("calendar", self.change(CALENDAR, "on", 7)) as change:
             self.assertEqual(await self.client.request("session/cancel", {"sessionId": self.session_id}), {})
         self.assertEqual(change.result(), {
             "accepted": False, "reason": "apply-failed", "code": "cancelled", "override": "inherit",
@@ -193,6 +215,13 @@ class NativeExtensionRelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.rows(), self.cards()), ({NOTES: ("inherit", True, "active")}, []))
         self.assertTrue((await use(3))["accepted"])
         self.assertTrue((await self.change(NOTES, "off", 4))["accepted"])
+        self.assertEqual(await self.rows(), {NOTES: ("off", True, "disabled")})
+
+        # `/agents use` saves the name alone. It has to exist when the worker starts again.
+        await self.client.request("session/prompt", {"sessionId": self.session_id,
+                                                     "prompt": [{"type": "text", "text": "/agents use quiet"}]})
+        profile.unlink()
+        self.assertEqual(await self.change(NOTES, "on", 5), {"accepted": False, "reason": "profile-changed"})
         self.assertEqual(await self.rows(), {NOTES: ("off", True, "disabled")})
 
 

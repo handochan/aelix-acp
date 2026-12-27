@@ -9,7 +9,6 @@ answer for every way a change can end.
 from __future__ import annotations
 
 import json
-import re
 import uuid
 
 from . import managed_extensions, manual_approval, profile_reselection
@@ -23,7 +22,6 @@ LIST = METHOD_PREFIX + managed_extensions.LIST
 SET = METHOD_PREFIX + managed_extensions.SET
 PURPOSE = "extension-override"
 TITLE = "Change this extension for this conversation?"
-FAILURE_CODE = re.compile(r"[a-z][a-z0-9_]{0,79}")
 
 
 def advertise(advertised, managed):
@@ -66,7 +64,7 @@ async def change(session, wanted, operation):
     managed = session.server.managed_extensions
     extension_id, value = wanted["extensionId"], wanted["value"]
     try:
-        planned = managed.plan(session, extension_id, value)
+        planned = await managed.plan(session, extension_id, value)
     except ProtocolError as error:
         if (error.data or {}).get("kind") != managed_extensions.UNAVAILABLE:
             raise
@@ -76,7 +74,7 @@ async def change(session, wanted, operation):
     if session.children.live():
         # The restart would end delegated agents that outlive the turn which started them.
         return refusal("busy", detail="children-running")
-    if not await restores_profile(session.studio_resources):
+    if not await restores_profile(session):
         return refusal("profile-changed")
     cause = await approve(session, planned, operation)
     if cause is not None:
@@ -106,7 +104,7 @@ def accepted(extension_id, status):
 def failed(error, override, recovered):
     data = error.data or {}
     code, culprit = data.get("reason"), data.get("failedExtensionId")
-    if not isinstance(code, str) or not FAILURE_CODE.fullmatch(code):
+    if code not in managed_extensions.FAILURES:
         code = "cancelled" if error.code == -32003 else "restart_failed"
     return refusal("apply-failed", code=code, override=override, recovered=recovered,
                    failedExtensionId=culprit if managed_extensions.valid_id(culprit) else None)
@@ -120,14 +118,18 @@ def running(session):
     return session.server.sessions.get(session.id) is session
 
 
-async def restores_profile(resources):
-    """Whether a worker restart can restore the recorded profile without asking about it.
+async def restores_profile(session):
+    """Whether a worker restart can restore the session's profile without asking about it.
 
-    A restart has no card of its own to ask with. A profile whose file changed would
-    fail the change and its recovery alike, and leave the conversation closed.
+    A restart has no card of its own to ask with. A profile that is missing, or whose file
+    changed since it was recorded, would fail the change and its recovery alike, and leave
+    the conversation closed.
     """
+    resources = session.studio_resources
     if resources.recorded is None:
-        return True
+        # `/agents use` and older sessions save the name alone, which selects whatever it finds.
+        name = session.controls.capabilities.get("activeAgent")
+        return name is None or await resources.inspect(name, revision_bound=False) is not None
     ref = resources.recorded["ref"]
     current = await resources.inspect(ref["name"], revision_bound=resources.guarded())
     return isinstance(current, dict) and current["ref"] == ref
@@ -142,25 +144,27 @@ def consent(session, planned):
         "extensionId": planned.extension_id,
         "override": {"before": before.get(planned.extension_id, "inherit"),
                      "after": after.get(planned.extension_id, "inherit")},
-        "loaded": {"before": entry is not None and entry.enabled(before),
-                   "after": entry is not None and entry.enabled(after)},
+        "enabled": {"before": entry is not None and entry.enabled(before),
+                    "after": entry is not None and entry.enabled(after)},
         "defaultEnabled": entry.default_enabled if entry is not None else None,
     }
 
 
 def card_lines(fields, mode):
     """The card description: the consent fields as lines that ACP writes."""
-    def loaded(when):
-        return "yes" if fields["loaded"][when] else "no"
+    def enabled(when):
+        return "yes" if fields["enabled"][when] else "no"
 
     default = {True: "on (unchanged)", False: "off (unchanged)", None: "none, not installed"}[fields["defaultEnabled"]]
     return [
         f"Extension: {json.dumps(fields['extensionId'])}",
         profile_reselection.transition("Setting", fields["override"]["before"], fields["override"]["after"]),
-        profile_reselection.transition("Loaded", loaded("before"), loaded("after")),
+        profile_reselection.transition("Enabled", enabled("before"), enabled("after")),
         f"App default: {default}.",
         manual_approval.permission_line(mode),
-        "The agent of this conversation restarts. Other conversations keep their setting.",
+        # Native gives an RPC client no list of its background commands, so the card cannot name them.
+        "This takes effect now: the agent of this conversation restarts, and its background commands stop.",
+        "Other conversations keep their setting.",
         TITLE,
     ]
 
