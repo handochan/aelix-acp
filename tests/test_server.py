@@ -19,6 +19,8 @@ from aelix_acp.runtime.store import append_event, load_preferences, with_assista
 
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # Tests compare stderr exactly. Asyncio's warning about a slow step must not land there.
+        asyncio.get_running_loop().slow_callback_duration = float("inf")
         self.tmp = tempfile.TemporaryDirectory()
         self.args = SimpleNamespace(state_dir=self.tmp.name, profile="coding")
         self.server = Server(self.args)
