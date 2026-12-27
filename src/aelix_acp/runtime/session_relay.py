@@ -493,7 +493,8 @@ class SessionRelay:
         return await self.resource_write(studio_selections.SET, {"kind": kind, "changes": changes},
                                          payload["requestId"], response_id, manual_operation)
 
-    async def resource_write(self, method, value, request_id, response_id, manual_operation=None):
+    async def resource_write(self, method, value, request_id, response_id, manual_operation=None, *, change=None):
+        """One write under the relay's receipts and admission. `change` applies a method that this class does not."""
         key = request_key(request_id)
         try:
             fingerprint = hashlib.sha256(
@@ -510,7 +511,7 @@ class SessionRelay:
         operation_type = studio_selections.SelectionWrite if method == studio_selections.SET else profile_reselection.Operation
         operation = operation_type(session.studio_resources, manual_operation=manual_operation)
         try:
-            result = await self.apply_resource(method, value, operation)
+            result = await self.apply_resource(method, value, operation, change)
         except (Exception, asyncio.CancelledError) as error:
             if operation.uncertain_effect:
                 session.studio_resources.mark_uncertain()
@@ -521,6 +522,8 @@ class SessionRelay:
                 # receives the cancelled card. Preserve its D16 recovery.
                 outcome = {"status": "completed", "result": refusal(
                     "consent-required", cause="cancelled", recovery=profile_reselection.recovery(operation.original))}
+            elif isinstance(error, profile_reselection.Stopped) and change is not None:
+                outcome = {"status": "completed", "result": refusal("consent-required", cause="cancelled")}
             else:
                 outcome = {"status": "completed", "rpcCode": getattr(error, "code", -32603)}
             if isinstance(error, asyncio.CancelledError):
@@ -534,7 +537,7 @@ class SessionRelay:
             await session.studio_resources.publish()
         return settled
 
-    async def apply_resource(self, method, value, operation):
+    async def apply_resource(self, method, value, operation, change=None):
         session = self.session
         resources = session.studio_resources
         if resources.waiting_operation is not None or self.resource_write_busy():
@@ -558,6 +561,8 @@ class SessionRelay:
                         session.reset_cancellation()
                         operation.generation = session.cancel_generation
                     operation.require_current()
+                    if change is not None:
+                        return await change(session, value, operation)
                     if method == "profiles/use":
                         expected = {"accepted": True, "activeAgent": value["name"] if value else None,
                                     "activeRef": value, "toolOverride": None}

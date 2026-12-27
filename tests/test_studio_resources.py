@@ -18,7 +18,7 @@ from aelix_acp.wire.errors import BackendError, ProtocolError
 FIXTURE = Path(__file__).with_name("fixtures") / "studio-7-d16-v1.json"
 
 
-def load_cases():
+def load_cases(fixture=FIXTURE):
     cases = {}
 
     def expand(value):
@@ -35,7 +35,7 @@ def load_cases():
             return {key: expand(item) for key, item in value.items()}
         return value
 
-    for case in json.loads(FIXTURE.read_bytes()):
+    for case in json.loads(fixture.read_bytes()):
         cases[case["id"]] = expand(case)
     return cases
 
