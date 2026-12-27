@@ -22,7 +22,7 @@ def text_message(text, role="user"):
     return {"role": role, "content": text}
 
 
-def project(message):
+def project(message, position):
     yield {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": message["content"]}}
 
 

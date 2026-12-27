@@ -530,7 +530,7 @@ class RunningImages(Probe):
                 for block in message["content"]
                 if block.get("data") == encoded
             ]
-            assert sources == ["", image_policy.RUNNING_IMAGE_SOURCE]
+            assert sources == ["", image_policy.running_image_tag(key(40).replace("-", ""), False)]
             await self.prompt("model switch after reopen")
             assert self.requests[-1]["images"].count(normal) == 1
             assert self.requests[-1]["placeholders"] == 1

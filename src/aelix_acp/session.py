@@ -30,6 +30,7 @@ from . import image_policy
 from .runtime import (forks, native_frames, native_history, profile_reselection, session_lock, session_profile,
                       session_relay, studio_selections, transcript)
 from .runtime.controls import SessionControls, MODE_IDS
+from .runtime.image_inputs import ImageInputs, running_images
 from .runtime.context import SessionContext
 from .runtime.provider_errors import provider_failure_kind
 from .runtime.store import (LiveHistory, PROMPT_FAILURE_PREFIX, PROMPT_FAILURE_TEXT, begin_turn, confirm_adapter_input,
@@ -219,6 +220,7 @@ class Session:
         self.direct_cancels = 0
         self.turn_active = False
         self.input_relay = None
+        self.image_inputs = ImageInputs(self)
         self.private_host = getattr(server, "host_bytes", None) is not None
         self.image_generation = None
         self.image_epoch = None
@@ -342,6 +344,7 @@ class Session:
                 raise ProtocolError("Saved session changed before it could be opened; load it again", -32000)
             self.index_snapshot = None
         # Re-read under the acquired lease, not the constructor's stale snapshot.
+        self.image_inputs.load()
         preferences = load_preferences(self.server.db, self.id) if fork_preferences is None else fork_preferences
         saved_agent = preferences.get("agent") if self.opening_profile is None else self.opening_profile["name"]
         self.studio_resources.reset(preferences)
@@ -579,6 +582,7 @@ class Session:
         snapshot = None
         if managed is not None:
             snapshot = await managed.verify_start(self, known_failures=self._known_failures)
+        await self.image_inputs.recover()
         if fork_source is None and managed_change is None:
             await self.save(live=True)
         else:
@@ -1131,6 +1135,8 @@ class Session:
                 self.failure = TurnFailure(detail, cause_kind)
                 self.clear_image_sample()
             await self.settle_message(event, message)
+        elif kind == "input_withdrawn":
+            self.image_inputs.withdrawn(event)
         elif kind == "aelix_subagent":
             await self.subagent_progress(event.get("event"), event.get("data") or {})
         elif kind == "aelix_child":
@@ -1420,6 +1426,7 @@ class Session:
 
     async def settle_message(self, event, message):
         role = message.get("role")
+        self.image_inputs.consumed(message)
         if not self.native_transcript() or not isinstance(role, str) or role not in transcript.ROLES:
             return
         coordinates = transcript.live(event, role)
@@ -1438,7 +1445,15 @@ class Session:
         if not self.transcript_enabled():
             return
         if role == "user":
-            for index, update in enumerate(self.server.native_message_updates(self, message, canonical=True)):
+            updates = self.server.native_message_updates(self, message, canonical=True, position=coordinates)
+            if self.private_host and (images := running_images(message)) is not None:
+                # These images name their request, so the Host can add this input to
+                # the running turn. It takes one chunk for each message ID.
+                text = "".join(update["content"]["text"] for update in updates)
+                updates = [{"sessionUpdate": "user_message_chunk",
+                            "messageId": coordinates.get("entryId", images.request),
+                            "content": native_history.text_block(text)}]
+            for index, update in enumerate(updates):
                 chunk = transcript.tagged(update, {**coordinates, "part": index})
                 await self.notify("session/update", {"sessionId": self.id, "update": chunk})
         await self.notify(transcript.SETTLED, {"sessionId": self.id, **coordinates})
@@ -2219,11 +2234,14 @@ class Session:
         # agent_end closes one provider attempt, not the enclosing prompt's
         # retries, overflow recovery or threshold compaction (#334 in native).
         while True:
+            waiting = self.image_inputs.waiting()  # Before the question, so its answer covers all of them.
             self.state = await self.rpc("get_state")
             streaming = self.state.get("isStreaming", self.state.get("is_streaming", False))
             if input_relay is not None:
                 input_relay.observe_prompt(streaming)
             if not streaming:
+                if self.state.get("pendingMessageCount") == 0:
+                    await self.image_inputs.settle(waiting, stopped=self.cancelled)
                 return
             if self.cancelled and self.abort_due():
                 # Native acceptance precedes before_agent_start/build_context.
@@ -2396,6 +2414,8 @@ class Session:
         if (binding := self.child_binding()) is not None:
             binding.worker_ended()
         await self.live_history.flush()
+        self.image_inputs.release()
+        await self.image_inputs.flush()
         if self.worker_job:
             self.worker_job.close()
             self.worker_job = None

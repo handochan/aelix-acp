@@ -11,7 +11,7 @@ import time
 import uuid
 
 from .. import image_policy
-from . import host_bytes, profile_reselection, studio_selections
+from . import host_bytes, image_inputs, profile_reselection, studio_selections
 from .leases import acquire as acquire_lease
 from .profile_refs import valid_name, valid_ref
 from .resource_identifiers import ResourceIdentifiers, public_name
@@ -242,7 +242,8 @@ class SessionRelay:
                       "count": min(budget["count"], image_policy.MAX_SUBMISSION_COUNT),
                       "nativeLineBytes": image_policy.MAX_NATIVE_LINE} if budget and turn_id else None)
         result = {"status": "unavailable", "model": name, "available": reason is None, "reason": reason,
-                  "turnId": turn_id, "budget": budget, "remaining": remaining}
+                  "turnId": turn_id, "budget": budget, "remaining": remaining,
+                  "receipts": session.image_inputs.listed()}
         epoch = session.image_epoch
         if policy and epoch and not session.cancelled and not session.changing and not session.rpc_closed:
             path = Path(session.socket_dir) / "image-state.json"
@@ -255,6 +256,22 @@ class SessionRelay:
             except (OSError, ValueError):
                 pass
         return result
+
+    async def image_dismiss(self, payload):
+        require_fields(payload, {"requestIds"})
+        requests = payload["requestIds"]
+        if not isinstance(requests, list) or not 1 <= len(requests) <= image_inputs.MAX_RECORDS:
+            raise ProtocolError("Invalid image requests.")
+        await self.session.image_inputs.dismiss([request_key(value) for value in requests])
+        return {"dismissed": True}
+
+    async def image_read(self, payload):
+        require_fields(payload, {"entryId", "sequence", "index", "offset"})
+        entry_id = require_string(payload["entryId"], "entryId")
+        position = [payload[name] for name in ("sequence", "index", "offset")]
+        if (len(entry_id) > 128 or any(type(value) is not int or value < 0 for value in position) or position[0] < 1):
+            raise ProtocolError("Invalid image position.")
+        return await self.session.image_inputs.read(entry_id, *position)
 
     async def lookup(self, payload):
         require_fields(payload, {"requestId"})
@@ -289,6 +306,17 @@ class SessionRelay:
         if not owned:
             return write_result(await asyncio.shield(receipt.outcome))
         outcome = receipt.outcome
+        record = None
+        if pixels:
+            inputs = self.session.image_inputs
+            if (earlier := inputs.records.get(key)) is not None:
+                # An earlier binding settled this request. It never reaches native twice.
+                outcome.set_result(earlier.outcome())
+                return write_result(outcome.result())
+            record = inputs.begin(key, native_command, turn_id, len(refs))
+            if record is None:
+                outcome.set_result({"status": "completed", "result": refusal("dedup-capacity")})
+                return write_result(outcome.result())
         issued = locked = False
         task = asyncio.current_task()
         lock = self.queue_order[native_command]
@@ -317,22 +345,22 @@ class SessionRelay:
                 if turn_id != self.active_turn():
                     result = {"accepted": False, "reason": "stale-turn"}
                 elif pixels:
-                    result = await self._write_images(native_command, turn_id, message, refs, receipt, issued_write, fence)
+                    result = await self._write_images(native_command, turn_id, message, refs, receipt, issued_write,
+                                                      fence, record)
                 else:
                     # rpc() reaches stdin.write before its first suspension.
                     release_order()
                     await self.session.rpc(native_command, message=message, _timeout=None)
                     result = {"turnId": turn_id, "accepted": True, "delivery": "native-queue"}
         except asyncio.CancelledError:
-            if pixels and not issued:
-                fenced = self.image_acceptances.get(task, False)
-                outcome.set_result({"status": "completed", "result": {
-                    "accepted": False, "reason": "stale-turn" if fenced else "cancelled"}})
-                if fenced and task.uncancel() == 0:
-                    return write_result(outcome.result())
-            else:
+            if issued or not pixels:
                 outcome.set_result({"status": "unknown"})
-            raise
+                raise
+            fenced = self.image_acceptances.get(task, False)
+            outcome.set_result({"status": "completed", "result": {
+                "accepted": False, "reason": "stale-turn" if fenced else "cancelled"}})
+            if not fenced or task.uncancel() != 0:
+                raise
         except TimeoutError:
             if pixels and not issued:
                 outcome.set_result({"status": "completed", "result": {"accepted": False, "reason": "source-timeout"}})
@@ -352,6 +380,11 @@ class SessionRelay:
         finally:
             self.image_acceptances.pop(task, None)
             release_order()
+            if record is not None:
+                self.session.image_inputs.replied(record, outcome.result())
+        if record is not None and record.state == "refused":
+            # A later process learns of a refusal only from its record.
+            await self.session.image_inputs.flush()
         return write_result(outcome.result())
 
     def recorded(self, key, fingerprint):
@@ -599,7 +632,7 @@ class SessionRelay:
         return (session.mutation_lock.locked() or session.changing or session.turn_active or session.stop_pending()
                 or (worker_unavailable and not session.compaction_recovery_needed))
 
-    async def _write_images(self, command, turn, message, refs, receipt, issued, fence):
+    async def _write_images(self, command, turn, message, refs, receipt, issued, fence, record):
         session = self.session
         server = session.server
         model, generation, stop = fence
@@ -622,25 +655,28 @@ class SessionRelay:
         if len(refs) > budget["count"]:
             raise image_policy.ImageRejected("image-count")
         left = min(image_policy.MAX_SUBMISSION_BYTES, budget["rawBytes"])
-        images, digests = [], []
+        caption = not message.strip()
+        tag = image_policy.running_image_tag(record.request, caption) + ","
+        images, digests, sizes = [], [], []
         self.acquiring_images = True
         try:
             for ref in refs:
                 body, digest = await server.host_bytes.acquire(session.id, self.binding_id, ref,
                                                                min(budget["imageBytes"], left), current=current)
                 mime = image_policy.inspect_image(body, max_side=budget["sidePixels"])
-                images.append({"type": "image", "mimeType": mime,
-                               "data": image_policy.RUNNING_IMAGE_WIRE_PREFIX + base64.b64encode(body).decode("ascii")})
+                images.append({"type": "image", "mimeType": mime, "data": tag + base64.b64encode(body).decode("ascii")})
                 digests.append(digest)
+                width, height = image_policy.image_size(body)
+                sizes.append({"mimeType": mime, "width": width, "height": height, "bytes": len(body)})
                 left -= len(body)
             del body
-            caption = not message.strip()
             native_message = image_policy.CAPTION if caption else message
             text_bytes = len(native_message.encode("utf-8"))
             if text_bytes + sum(len(image["data"]) for image in images) >= policy["bodyBytes"]:
                 raise image_policy.ImageRejected("provider-body-limit")
             if text_bytes + len(images) * policy["imageTokens"] + policy["outputTokens"] > policy["contextTokens"]:
                 raise image_policy.ImageRejected("provider-context-limit")
+            await session.image_inputs.sending(record, sizes, caption)
             live = await session.rpc("get_state", _timeout=5)
             if (not live.get("isStreaming", live.get("is_streaming", False))
                     or live.get("isCompacting", live.get("is_compacting", False))
@@ -668,6 +704,8 @@ IMAGE_REQUESTS = {
     METHOD_PREFIX + "input/steer-images": SessionRelay.steer_images,
     METHOD_PREFIX + "input/follow-up-images": SessionRelay.follow_up_images,
     METHOD_PREFIX + "input/image-state": SessionRelay.image_state,
+    METHOD_PREFIX + "input/image-read": SessionRelay.image_read,
+    METHOD_PREFIX + "input/image-dismiss": SessionRelay.image_dismiss,
 }
 
 RESOURCE_REQUESTS = {
