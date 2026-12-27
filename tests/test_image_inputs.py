@@ -8,6 +8,7 @@ import sqlite3
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_running_images as images
@@ -105,6 +106,8 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
                 for index, (entry, message) in enumerate(self.stored.items(), 1)]
         first, part = json.loads(params["cursor"].replace("_", ",").join("[]")) if "cursor" in params else (
             params.get("firstSequence", 1), 0)
+        if first > len(rows) + 1:
+            raise BackendError("Invalid transcript selectors", "aelix_control")
         page = {"nativeSessionId": "native", "bindingId": "native-binding", "leafId": "leaf", "totalMessages": len(rows),
                 "entries": [], "nextCursor": None}
         if first <= len(rows):
@@ -192,7 +195,7 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([status for _, status in await self.statuses()], ["consumed"])
 
     async def test_a_request_id_never_reaches_native_twice(self):
-        accepted = await self.submit(1)
+        await self.submit(1)
         refused = await self.submit(2, turnId="ended")
         self.native, accept = self.lose_reply, self.native
         with self.assertRaises(ProtocolError):
@@ -201,14 +204,54 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         reads = self.server.host_bytes.acquire.await_count
         self.session.native_transcript = lambda: False
         await self.reopen()
-        self.assertEqual(await self.submit(1), accepted)
         self.assertEqual(await self.submit(2), refused)
-        with self.assertRaises(ProtocolError) as error:
-            await self.submit(3)
-        self.assertEqual(error.exception.code, session_relay.OUTCOME_UNKNOWN)
+        for uncertain in (1, 3):  # The next worker could not read whether the first one arrived.
+            with self.assertRaises(ProtocolError) as error:
+                await self.submit(uncertain)
+            self.assertEqual(error.exception.code, session_relay.OUTCOME_UNKNOWN)
         self.assertEqual(self.server.host_bytes.acquire.await_count, reads)
         self.session.rpc.assert_not_awaited()
         self.assertTrue((await self.submit(4))["accepted"])
+
+    async def test_a_repeated_request_is_not_told_that_a_lost_image_was_accepted(self):
+        accepted = await self.submit(1)
+        await self.inputs.flush()
+        for state, answer in (("consumed", accepted), ("withdrawn", {"accepted": False, "reason": "cancelled"}),
+                              ("undelivered", {"accepted": False, "reason": "stale-turn"}), ("unknown", None)):
+            with self.subTest(state=state):
+                self.inputs.records[self.key(1)].state = state
+                self.relay = self.session.input_relay = session_relay.SessionRelay(
+                    self.session, "binding-1", clock=lambda: self.now)
+                self.relay.turn_id = self.turn_id
+                self.session.rpc.reset_mock()
+                if answer is not None:
+                    self.assertEqual(await self.submit(1), answer)
+                else:
+                    with self.assertRaises(ProtocolError) as error:
+                        await self.submit(1)
+                    self.assertEqual(error.exception.code, session_relay.OUTCOME_UNKNOWN)
+                self.session.rpc.assert_not_awaited()
+
+    async def test_a_damaged_record_is_dropped_and_the_others_stay(self):
+        for number in range(1, 4):
+            await self.submit(number)
+        database = Path(self.server.args.state_dir) / "sessions.sqlite3"
+        for column, value in (("images", "{"), ("images", "{}"), ("images", "[1]"), ("request_id", "x"),
+                              ("state", "later"), ("mode", ""), ("turn_id", b"t"), ("reason", b"r")):
+            with self.subTest(column=column, value=value):
+                for record in self.inputs.records.values():
+                    self.inputs.changed(record)
+                await self.inputs.flush()
+                with closing(sqlite3.connect(database)) as db, db:
+                    db.execute(f"UPDATE image_inputs SET {column}=? WHERE request_id=?", (value, self.key(2)))
+                other = image_inputs.ImageInputs(self.session)
+                with patch.object(image_inputs, "write_diagnostic") as told:
+                    other.load()
+                with closing(sqlite3.connect(database)) as db, db:
+                    db.execute("DELETE FROM image_inputs")
+                told.assert_called_once_with(image_inputs.INVALID_RECORD)
+                self.assertEqual(list(other.records), [self.key(1), self.key(3)])
+                json.dumps(other.listed())
 
     async def test_the_write_is_stored_before_native_can_see_it(self):
         seen = []
@@ -260,22 +303,34 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.rows(), {self.key(): "refused"})
 
     async def test_an_idle_worker_with_an_empty_queue_settles_what_native_did_not_report(self):
-        # v0.1.1 loses an input that Stop meets between the queue and the transcript.
+        # v0.1.1 loses an input that Stop meets between the queue and the transcript. A notice
+        # turn can store it without a message_end, so only the transcript decides.
         state = self.session.state
-        for number, (stopped, waiting, status) in enumerate((
-                (True, 0, "withdrawn"), (False, 0, "undelivered"), (True, 1, "queued"), (False, None, "queued")), 1):
-            with self.subTest(stopped=stopped, waiting=waiting):
+        for number, (stopped, waiting, history, status) in enumerate((
+                (True, 0, "without it", "withdrawn"), (False, 0, "without it", "undelivered"),
+                (True, 0, "with it", "consumed"), (True, 0, "unreadable", "queued"), (True, 0, "event", "consumed"),
+                (True, 1, "without it", "queued"), (False, None, "without it", "queued")), 1):
+            with self.subTest(stopped=stopped, waiting=waiting, history=history):
                 self.session.cancelled = False
                 self.assertTrue((await self.submit(number))["accepted"])
                 late = []
 
-                async def rpc(command):
+                async def rpc(command, **kwargs):
+                    if command == "aelix_control":
+                        if history == "unreadable":
+                            raise BackendError("settlementPending", command)
+                        if history == "event":  # Native's message_end arrives while the transcript is read.
+                            self.inputs.consumed(user(block(images.png(), request=self.key(number))))
+                        return self.transcript(**kwargs)
                     self.assertEqual(command, "get_state")
                     # Native accepts this one after it looked at its queue.
                     late.append(self.inputs.begin(f"{number:032x}", "steer", self.turn_id, 1))
                     self.inputs.move(late[0], "queued")
                     return {**state, "isStreaming": False, **({} if waiting is None else {"pendingMessageCount": waiting})}
 
+                self.stored = {"a": user(text("prompt"))}
+                if history == "with it":
+                    self.stored["b"] = user(block(images.png(), request=self.key(number)))
                 self.session.cancelled = stopped
                 with patch.object(self.session, "rpc", rpc):
                     await Session.wait_until_idle(self.session)
@@ -346,12 +401,34 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         # A wrong position must not hide the entry from the next read.
         self.assertEqual(await self.read(sequence=1), {"status": "unavailable"})
         self.assertEqual((await self.read())["status"], "available")
+        # Native refuses a position beyond the one after its last message, for example after Stop took two back.
         for changes in ({"index": 2}, {"index": 1, "offset": len(second)}, {"entryId": "other"},
-                        {"entryId": "a", "sequence": 1}, {"entryId": "b", "sequence": 2}):
+                        {"entryId": "a", "sequence": 1}, {"entryId": "b", "sequence": 2},
+                        {"entryId": "gone", "sequence": 5}, {"entryId": "gone", "sequence": 9}):
             self.assertEqual(await self.read(**changes), {"status": "unavailable"})
         for changes in ({"sequence": 0}, {"index": -1}, {"offset": True}, {"entryId": ""}, {"entryId": "x" * 129}, {"x": 1}):
             await self.assert_rpc_error("_aelix/session/input/image-read",
                                         {**POSITION, "index": 0, "offset": 0, **changes}, -32602)
+
+    async def test_unused_pixels_are_released_after_a_while(self):
+        self.stored = {"a": user(text("one")), "b": user(text("two")), "entry-3": user(block(images.png()))}
+        with patch.object(image_inputs, "OPENED_SECONDS", 0.05):
+            self.assertEqual((await self.read())["status"], "available")
+            self.assertIsNotNone(self.inputs.opened)
+            async with asyncio.timeout(5):
+                while self.inputs.opened is not None:
+                    await asyncio.sleep(0.01)
+
+    async def test_only_a_host_that_serves_bytes_gets_the_image_block(self):
+        session = SimpleNamespace(private_host=False)
+        message = user(text("look"), block(images.png()))
+        for private, expected in ((False, ["look", "[Image omitted from recovered history.]"]), (True, ["look"])):
+            with self.subTest(private=private):
+                session.private_host = private
+                updates = [update["content"]["text"] for update in self.server.native_message_updates(
+                    session, message, canonical=True, position=POSITION)]
+                self.assertEqual(updates[:len(expected)], expected)
+                self.assertEqual(any(image_inputs.MARKER in shown for shown in updates), private)
 
     async def test_a_native_refusal_asks_the_client_to_try_again(self):
         self.stored = {}

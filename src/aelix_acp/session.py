@@ -2073,7 +2073,7 @@ class Session:
                 input_relay.observe_prompt(streaming)
             if not streaming:
                 if self.state.get("pendingMessageCount") == 0:
-                    self.image_inputs.dropped(waiting, stopped=self.cancelled)
+                    await self.image_inputs.settle(waiting, stopped=self.cancelled)
                 return
             if self.cancelled and self.abort_due():
                 # Native acceptance precedes before_agent_start/build_context.

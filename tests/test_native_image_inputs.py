@@ -259,9 +259,9 @@ class NativeImageInputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([text for _, text in rows], ["interrupted"])
         self.assertEqual(await self.statuses(), {1: "undelivered", 2: "refused"})
 
-        # Repeating the original request reports the old outcome. Native gets no second copy.
+        # Repeating the original request reports what became of it. Native gets no second copy.
         prompt, gate, turn = await self.begin("next")
-        self.assertEqual((await self.send("follow-up", 1, turn, png()))["accepted"], True)
+        self.assertEqual(await self.send("follow-up", 1, turn, png()), {"accepted": False, "reason": "stale-turn"})
         self.assertEqual((await self.send("steer", 2, turn, png()))["reason"], "stale-turn")
         gate.set()
         self.assertEqual(await prompt, {"stopReason": "end_turn"})

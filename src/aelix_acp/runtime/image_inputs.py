@@ -14,6 +14,7 @@ import asyncio
 import base64
 from dataclasses import dataclass, field
 import json
+import re
 import time
 import uuid
 
@@ -27,13 +28,15 @@ MARKER, END_MARKER = "[[AELIX_RUNNING_IMAGES]]", "[[/AELIX_RUNNING_IMAGES]]"
 MAX_RECORDS = 64
 MAX_CONSUMED = 16
 WRITE_FAILED = "image_input_write_failed"
+INVALID_RECORD = "image_input_record_invalid"
 # A worker outlives its adapter by a few stored messages at most.
 TAIL_MESSAGES = 64
 # Base64 and the envelope stay inside the relay's 256 KiB frame.
 READ_BYTES = 180_000
 READ_SECONDS = 20
 OPENED_SECONDS = 30
-COLUMNS = "request_id,mode,turn_id,image_count,created,state,reason,accepted,caption,images,dismissed"
+COLUMNS = "request_id,mode,turn_id,image_count,created,state,reason,caption,images,dismissed"
+REQUEST = re.compile(r"[0-9a-f]{32}")
 # A later fact replaces an earlier one, never the reverse: a late queue reply
 # cannot undo a consumption or a withdrawal that native already reported.
 RANK = {"preparing": 0, "sent": 1, "refused": 2, "unknown": 2, "queued": 3, "consumed": 4, "withdrawn": 5, "undelivered": 5}
@@ -49,16 +52,28 @@ class Record:
     created: int = field(default_factory=lambda: time.time_ns() // 1_000_000)
     state: str = "preparing"
     reason: str | None = None
-    accepted: bool = False
     caption: bool | None = None
     images: list = field(default_factory=list)
     dismissed: bool = False
     # The worker holding the queue entry. A record read back has none left.
     worker: str | None = None
 
+    @classmethod
+    def stored(cls, row):
+        """The record of an earlier process. A damaged row raises ValueError or TypeError."""
+        request, mode, turn, count, created, state, reason, caption, images, dismissed = row
+        images = json.loads(images)
+        if (not REQUEST.fullmatch(request) or mode not in ("steer", "follow_up") or state not in RANK
+                or type(turn) is not str or type(count) is not int or type(created) is not int
+                or type(reason) not in (str, type(None)) or type(images) is not list
+                or not all(type(image) is dict for image in images)):
+            raise ValueError
+        return cls(request, mode, turn, count, created, state, reason, None if caption is None else bool(caption),
+                   images, bool(dismissed))
+
     def row(self, session_id):
         return (session_id, self.request, self.mode, self.turn, self.count, self.created, self.state, self.reason,
-                self.accepted, self.caption, json.dumps(self.images), self.dismissed)
+                self.caption, json.dumps(self.images), self.dismissed)
 
     def public(self):
         value = {"requestId": str(uuid.UUID(self.request)), "mode": "follow-up" if self.mode == "follow_up" else "steer",
@@ -70,14 +85,18 @@ class Record:
                 **({} if self.caption is None else {"captionAdded": self.caption})}
 
     def outcome(self):
-        """The receipt a repeated request ID gets on a later binding, instead of a second write."""
-        if self.state == "refused":
-            return {"status": "completed", "result": {"accepted": False, "reason": self.reason}}
-        if self.accepted or self.state in ("consumed", "withdrawn"):
+        """The receipt a repeated request ID gets on a later binding, instead of a second write.
+
+        It follows what became of the input: one that Stop or a lost worker took away is not accepted.
+        """
+        if self.state in ("queued", "consumed"):
             return {"status": "completed", "result": {
                 "accepted": True, "delivery": "native-queue", "turnId": self.turn, "inputKind": "pixels",
                 "captionAdded": self.caption}}
-        return {"status": "unknown"}
+        reason = {"refused": self.reason, "withdrawn": "cancelled", "undelivered": "stale-turn"}.get(self.state)
+        if reason is None:
+            return {"status": "unknown"}
+        return {"status": "completed", "result": {"accepted": False, "reason": reason}}
 
 
 @dataclass
@@ -138,7 +157,7 @@ def visible(message, position):
 
 
 def save(db, rows, removed):
-    db.executemany(f"INSERT OR REPLACE INTO image_inputs(session_id,{COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    db.executemany(f"INSERT OR REPLACE INTO image_inputs(session_id,{COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
     db.executemany("DELETE FROM image_inputs WHERE session_id=? AND request_id=?", removed)
 
 
@@ -164,10 +183,13 @@ class ImageInputs:
             return
         for row in self.session.server.db.execute(
                 f"SELECT {COLUMNS} FROM image_inputs WHERE session_id=? ORDER BY created,request_id", (self.session.id,)):
-            request, mode, turn, count, created, state, reason, accepted, caption, images, dismissed = row
-            self.records[request] = Record(
-                request, mode, turn, count, created, state, reason, bool(accepted),
-                None if caption is None else bool(caption), json.loads(images), bool(dismissed))
+            try:
+                record = Record.stored(row)
+            except (ValueError, TypeError):
+                # A lost notice must not keep the conversation from opening.
+                write_diagnostic(INVALID_RECORD)
+            else:
+                self.records[record.request] = record
 
     def begin(self, request, mode, turn, count):
         """Follow one reserved write. None when 64 submissions are still open."""
@@ -193,9 +215,7 @@ class ImageInputs:
         if result is None:
             self.move(record, "unknown")
         elif result["accepted"]:
-            record.accepted = True
-            if not self.move(record, "queued"):
-                self.changed(record)
+            self.move(record, "queued")
         else:
             record.reason = result["reason"]
             self.move(record, "refused")
@@ -251,15 +271,19 @@ class ImageInputs:
         return [record for record in self.records.values()
                 if record.state in ("queued", "unknown") and record.worker == self.session.image_generation]
 
-    def dropped(self, waiting, *, stopped):
-        """Native is idle and its queue is empty, so these earlier inputs are nowhere.
+    async def settle(self, waiting, *, stopped):
+        """Native is idle and its queue is empty, so these earlier inputs are stored or lost.
 
         v0.1.1 reports nothing for an input it had taken from its queue, but not yet
-        stored, when Stop ended the turn.
+        stored, when Stop ended the turn. In a notice turn it can also store one
+        without a message_end. Only its transcript tells the two apart.
         """
-        for record in waiting:
-            if record.state in ("queued", "unknown"):
-                self.move(record, "withdrawn" if stopped else "undelivered")
+        if any(record.state in ("queued", "unknown") for record in waiting):
+            stored = await self.stored_requests()
+            for record in waiting if stored is not None else ():
+                if record.state in ("queued", "unknown"):  # An event may have settled it meanwhile.
+                    self.move(record, "consumed" if record.request in stored
+                              else "withdrawn" if stopped else "undelivered")
 
     async def recover(self):
         """A queue ends with its worker. What an earlier one left open is in native's history or was never read."""
@@ -267,10 +291,7 @@ class ImageInputs:
                 if record.state in OPEN and record.worker != self.session.image_generation]
         if not left:
             return
-        try:
-            stored = await self.stored_requests()
-        except (ProtocolError, OSError, TimeoutError, ValueError, TypeError, KeyError):
-            stored = None
+        stored = await self.stored_requests()
         for record in left:
             if stored is not None:
                 self.move(record, "consumed" if record.request in stored else "undelivered")
@@ -279,10 +300,21 @@ class ImageInputs:
                 self.changed(record)
 
     async def stored_requests(self):
-        page = await self.page({"limit": 1})
-        first = max(1, page["totalMessages"] - TAIL_MESSAGES + 1)
-        return {images.request async for _, message in self.messages({"firstSequence": first, "limit": 100})
-                if (images := running_images(message)) is not None}
+        """The requests of the latest stored messages, or None while native's transcript cannot be read."""
+        try:
+            page = await self.page({"limit": 1})
+            first = max(1, page["totalMessages"] - TAIL_MESSAGES + 1)
+            return {images.request async for _, message in self.messages({"firstSequence": first, "limit": 100})
+                    if (images := running_images(message)) is not None}
+        except (ProtocolError, OSError, TimeoutError, ValueError, TypeError, KeyError):
+            return None
+
+    async def past_end(self, sequence):
+        """Whether native refused a position because its history ends before it."""
+        try:
+            return (await self.page({"limit": 1}))["totalMessages"] < sequence
+        except (ProtocolError, OSError, TimeoutError, KeyError, TypeError):
+            return False
 
     async def page(self, params):
         if not self.session.native_transcript():
@@ -353,7 +385,7 @@ class ImageInputs:
         except (native_history.InvalidHistory, ValueError, TypeError, KeyError):
             return []
         except (ProtocolError, OSError, TimeoutError):
-            return None
+            return [] if await self.past_end(sequence) else None
         return []
 
     def release(self):
