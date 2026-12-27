@@ -39,7 +39,9 @@ against its checksums. Advertise client actions only after implementing them.
 6. Send slash commands as normal prompt text. Do not execute a second client
    copy. Unknown commands fail; `//` is ordinary text.
 7. Support cancel, paginated list (`nextCursor` → `cursor`) and delete.
-   Delete removes ACP records, retaining native transcript files.
+   Delete removes ACP records, retaining native transcript files. The list
+   holds sessions that ACP created or opened. For the rest see
+   [Sessions created outside ACP](#sessions-created-outside-acp).
 
 Input supports text, text embedded resources, resource links and base64
 PNG/JPEG/GIF/WebP up to 8 MiB decoded per image, subject to 16 MiB frames and
@@ -504,6 +506,52 @@ entry is unknown, belongs to another native session, or left the current branch,
 the request fails before a child is written with `-33003` and `kind:
 "fork_point_unavailable"`. The child starts without the parent's context
 measurement, which describes a later point.
+
+## Sessions created outside ACP
+
+`sessionCapabilities.list._meta["aelix/nativeSessions"] = 1` advertises a second
+listing: sessions that native stores and that ACP did not create, such as those
+of the terminal client. Ask for it with the same key. `cwd` and `cursor` work as
+usual, and the standard list is unchanged.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"session/list","params":{"_meta":{"aelix/nativeSessions":1}}}
+```
+
+```json
+{"sessions":[{"sessionId":"05de95b0-3b55-4b7d-9be2-ad68d8facece","cwd":"/work/app",
+  "title":"Fix the login test","updatedAt":"2026-12-20T00:00:00+00:00"}],
+ "_meta":{"aelix/nativeSessions":{"complete":true}}}
+```
+
+Any other value of the request key is `-32602`. Without `cwd`, the list covers
+every folder of the operating system account. The host decides who may see it.
+
+`sessionId` is the native session ID. `session/load` with that ID and `cwd`
+opens the session under the same ID and continues in the same native file. The
+native writer lock still applies: while the terminal client holds the session,
+the load fails with `-33001`, and the same request succeeds after it closes.
+A session that failed to open does not enter the standard list. An opened
+session stays in this listing, so a client leaves out the ones it already shows.
+
+A request without a cursor reads the native session folder first. It starts a
+worker without a session, MCP server or project, which uses native's own
+`/resume` labels and writes nothing. Files that have not changed since the last
+request are not read again. Reading stops after 20 seconds, and the next request
+reads the rest. `complete` is `false` when sessions can be missing from the
+reply: the time ran out, or a project's folder or a file could not be read.
+
+These sessions are not listed: those without a conversation, those whose folder
+no longer exists, those ACP already serves under an ID of its own, and those
+with an ID that is not 1 to 128 printable ASCII characters. A damaged file is
+skipped, and links are not followed. When the worker fails or the session folder
+itself cannot be read, the reply is `-32603` with
+`kind: "native_sessions_unavailable"`. A session folder set with `--session-dir`
+is not supported here; `AELIX_CODING_AGENT_SESSION_DIR` is.
+
+Native control-v1 has no catalog method. With one
+([aelix-ai #290](https://github.com/handochan/aelix-ai/issues/290)) ACP would
+not need the pinned release's library for this.
 
 ## Closing the native writer
 

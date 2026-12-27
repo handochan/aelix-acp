@@ -38,8 +38,9 @@ from .wire.transport import decode_frame, encode_frame, ErrorReplies, InvalidFra
 from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
-from .runtime import (extension_relay, forks, host_bytes, manual_approval, native_history, profile_reselection,
-                      session_instructions, session_lock, session_profile, session_relay, transcript)
+from .runtime import (extension_relay, forks, host_bytes, manual_approval, native_history, native_sessions,
+                      profile_reselection, session_instructions, session_lock, session_profile, session_relay,
+                      transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
 from .runtime.image_inputs import visible as visible_images
 
@@ -91,6 +92,8 @@ class Server:
         self.pending_stop_sessions = {}
         self.restarting = {}  # Sessions replacing their worker under the binding they keep.
         self.starting_ids = set()
+        self.native_sessions_lock = asyncio.Lock()
+        self.native_sessions_complete = False
         self.pending = {}
         self.manual_requests = {}
         self.response_limits = {}
@@ -658,6 +661,17 @@ class Server:
                 raise ProtocolError("Session is already starting", -32000)
             registered = session_id in self.sessions or self.db.execute(
                 "SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone()
+            if not registered and method == "session/load" and isinstance(params.get("cwd"), str) and await write_store(
+                    self.args.state_dir, native_sessions.adopt, session_id,
+                    str(Path(params["cwd"]).expanduser().resolve()), self.args.profile):
+                try:
+                    with acquire_lease(self.args.state_dir, session_id, purpose="activity"):
+                        return await self.dispatch_request(method, params)
+                except BaseException:
+                    # Another adapter can have opened it meanwhile. That one holds the lease and the record.
+                    with contextlib.suppress(ProtocolError), acquire_lease(self.args.state_dir, session_id):
+                        await write_store(self.args.state_dir, native_sessions.release, session_id)
+                    raise
             if registered:
                 action = params.get("action")
                 selection_write = (live is not None and method == "_aelix/manage"
@@ -770,7 +784,8 @@ class Server:
                     "agentInfo": {"name": "aelix-acp", "title": f"Aelix {self.args.profile.title()}", "version": __version__},
                     "agentCapabilities": {"loadSession": True, "promptCapabilities": {"embeddedContext": True, "image": True},
                                           "mcpCapabilities": {"http": True, "sse": True},
-                                          "sessionCapabilities": {"list": {}, "delete": {}, "close": {},
+                                          "sessionCapabilities": {"list": {"_meta": {native_sessions.META: 1}},
+                                                                  "delete": {}, "close": {},
                                                                   "fork": {"_meta": {forks.EXPECTED_HEAD: 1, forks.POINT: 1}}},
                                           "_meta": {SUBAGENTS_META: {"version": 1, "on": "tool_call_update"},
                                                     **({session_relay.META_KEY: relay_ad} if relay_ad else {}),
@@ -901,7 +916,11 @@ class Server:
                 self.starting_ids.discard(session_id)
             return {}
         if method == "session/list":
-            clauses, values = ["profile=?"], [self.args.profile]
+            table, clauses, values = "sessions", ["profile=?"], [self.args.profile]
+            if native := native_sessions.requested(params):
+                table, clauses, values = "native_sessions", ["offered"], []
+                if not params.get("cursor"):
+                    await native_sessions.refresh(self)
             if params.get("cwd"):
                 clauses.append("cwd=?")
                 values.append(str(Path(require_string(params["cwd"], "cwd")).expanduser().resolve()))
@@ -917,14 +936,18 @@ class Server:
                     raise ProtocolError("Invalid session cursor") from None
                 clauses.append("(updated < ? OR (updated = ? AND id < ?))")
                 values.extend([updated, updated, identifier])
-            rows = self.db.execute("SELECT id,cwd,title,updated FROM sessions WHERE " + " AND ".join(clauses) +
+            rows = self.db.execute(f"SELECT id,cwd,title,updated FROM {table} WHERE " + " AND ".join(clauses) +
                                    " ORDER BY updated DESC,id DESC LIMIT 101", values).fetchall()
-            from datetime import datetime, timezone
+            from datetime import datetime, timedelta, timezone
+            # `fromtimestamp` asks the C library, and that of Windows refuses times after the year 3000.
+            epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
             result = {"sessions": [{"sessionId": r[0], "cwd": r[1], "title": r[2],
-                       "updatedAt": datetime.fromtimestamp(r[3], timezone.utc).isoformat()} for r in rows[:100]]}
+                       "updatedAt": (epoch + timedelta(seconds=r[3])).isoformat()} for r in rows[:100]]}
             if len(rows) > 100:
                 row = rows[99]
                 result["nextCursor"] = base64.urlsafe_b64encode(json.dumps([row[3], row[0]]).encode()).decode().rstrip("=")
+            if native:
+                result["_meta"] = {native_sessions.META: {"complete": self.native_sessions_complete}}
             return result
         if method == "session/prompt":
             session = self.session(params)

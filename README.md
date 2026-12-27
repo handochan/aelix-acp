@@ -15,6 +15,7 @@ beta.2 Preview 내부 검증 빌드는 ACP `117cf6c9d536c4aa98b1f3a6481c12464584
 | 기능 | 어댑터·본체 구현 | Studio 연결 |
 |---|---|---|
 | 세션 생성·목록·복구·분기·종료 | native session + SQLite 이력·설정·요청 기록 | 표준 ACP, 분기 전환은 client action |
+| CLI에서 만든 세션 | native 세션 폴더를 읽어 목록으로 제공하고 같은 파일에서 이어 씀 | `session/list`의 `aelix/nativeSessions` |
 | 모델·추론·권한 변경 | native setter, 모델별 추론 수준, 실행 전 승인 | `configOptions`, legacy modes/models |
 | 텍스트·추론·도구·이미지 입력 | 스트리밍, 실패·취소, 파일 위치 | 표준 ACP |
 | 세션 지침 | 클라이언트의 규칙·스킬 색인을 사용자 메시지 대신 native system prompt로 전달. 세션 파일에는 저장하지 않음 | `_meta["aelix/sessionInstructions"]` |
