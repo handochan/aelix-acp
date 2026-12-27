@@ -312,9 +312,10 @@ including after a profile change, a reload, a fork or a compaction
 
 Native does not write appended prompts to the session file, so the stored first
 message, the CLI's `/resume` title and transcript replay hold only what the user
-sent. ACP does not store the text either: it keeps it for workers that it
-restarts on the same connection. Send it with every new, load and fork. A load
-without it opens the session without it, as the terminal CLI does.
+sent. ACP does not store the text either: it keeps it in memory for workers that
+it restarts on the same connection, and deletes the prompt file once the worker
+has read it. Send the text with every new, load and fork. A load without it opens
+the session without it, as the terminal CLI does.
 
 `text` is at most 1 MiB of UTF-8, native's limit for a prompt file. A malformed
 value returns `-32602` before a worker starts, and blank text is ignored. Without

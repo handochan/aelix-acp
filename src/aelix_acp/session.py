@@ -40,7 +40,7 @@ from .runtime.commands import (ALIASES, BUILTINS, PRIVATE_NATIVE_COMMANDS, SELEC
 from .runtime.extensions import extension_reference
 from .runtime.studio_resources import StudioResources, tool_lock_key
 from .runtime.managed_extensions import managed_preferences
-from .runtime.session_instructions import arguments as instruction_arguments
+from .runtime.session_instructions import arguments as instruction_arguments, discard as discard_instructions
 from .runtime.leases import acquire as acquire_lease, lease_path
 from .runtime.subagents import SubagentTracker
 from .runtime.children import (CHILD_META, END_STATUS, NESTED_TOOL_CALLS, NOTICES, SYNTHETIC_PREFIX, TOOL_STATUS,
@@ -452,6 +452,7 @@ class Session:
         self.tasks = {self.reader, self.stderr_task}
         try:
             self.state = await self.rpc("get_state")
+            discard_instructions(self.socket_dir)
         except (ProtocolError, ConnectionError):
             if self.startup_lock is not None and not self.rpc_closed:
                 # A startup rejection can close stdin before get_state drains.

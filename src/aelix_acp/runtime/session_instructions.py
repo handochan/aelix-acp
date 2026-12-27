@@ -8,6 +8,7 @@ reload, a fork) and never writes to the session file.
 """
 from __future__ import annotations
 
+from contextlib import suppress
 import os
 from pathlib import Path
 
@@ -18,6 +19,7 @@ VERSION = {"version": 1}
 # Native exits at startup on a larger --append-system-prompt-file (aelix-ai
 # v0.1.1 cli/entry.py _read_prompt_file).
 MAX_BYTES = 1024 * 1024
+_FILE = "instructions.md"
 
 
 def requested(metadata):
@@ -48,7 +50,17 @@ def arguments(content, directory):
     """Native arguments for `content`, written to the worker's private directory."""
     if content is None:
         return []
-    path = Path(directory) / "instructions.md"
+    path = Path(directory) / _FILE
     path.write_bytes(content)
     os.chmod(path, 0o600)
     return ["--append-system-prompt-file", str(path)]
+
+
+def discard(directory):
+    """Delete the file once native has read it, which it does before it answers requests.
+
+    A killed adapter does not clean up its temporary directories, and this text
+    is the user's.
+    """
+    with suppress(OSError):
+        (Path(directory) / _FILE).unlink(missing_ok=True)
