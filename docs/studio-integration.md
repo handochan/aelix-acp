@@ -425,13 +425,15 @@ session stays in this listing, so a client leaves out the ones it already shows.
 A request without a cursor reads the native session folder first. It starts a
 worker without a session, MCP server or project, which uses native's own
 `/resume` labels and writes nothing. Files that have not changed since the last
-request are not read again. Reading stops after 20 seconds. The reply then has
-`complete: false`, and the next request reads the files that were left out.
+request are not read again. Reading stops after 20 seconds, and the next request
+reads the rest. `complete` is `false` when sessions can be missing from the
+reply: the time ran out, or a project's folder or a file could not be read.
 
 These sessions are not listed: those without a conversation, those whose folder
 no longer exists, those ACP already serves under an ID of its own, and those
-with an ID that is not 1 to 128 printable ASCII characters. A file that cannot be read
-is skipped, and links are not followed. A failed worker is `-32603` with
+with an ID that is not 1 to 128 printable ASCII characters. A damaged file is
+skipped, and links are not followed. When the worker fails or the session folder
+itself cannot be read, the reply is `-32603` with
 `kind: "native_sessions_unavailable"`. A session folder set with `--session-dir`
 is not supported here; `AELIX_CODING_AGENT_SESSION_DIR` is.
 

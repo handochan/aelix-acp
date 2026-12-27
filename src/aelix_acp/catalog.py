@@ -33,7 +33,7 @@ def saved_name(filename):
     return name.strip() if isinstance(name, str) else None
 
 
-async def describe(filename, size):
+async def describe(filename, size, modified):
     """The ID, folder, title and last use of one session. Without a conversation it has no title."""
     from aelix_agent_core.session.fs import LocalFileSystem
     from aelix_agent_core.session.jsonl_storage import load_jsonl_session_metadata
@@ -47,36 +47,53 @@ async def describe(filename, size):
         return meta.id, meta.cwd, None, 0
     name = session_labels.session_display_name(filename) if size <= DECODED_BYTES else saved_name(filename)
     title = name or session_labels.first_user_message(filename) or ""
-    return meta.id, meta.cwd, session_labels.short_field(title, TITLE_CELLS), int(session_labels.session_activity_epoch(meta) or 0)
+    try:
+        used = int(session_labels.session_activity_epoch(meta) or 0)
+    except (OSError, OverflowError):
+        # A time without a zone goes through the C library. That of Windows refuses years before 1970 and after 3000.
+        used = modified // 10**9
+    return meta.id, meta.cwd, session_labels.short_field(title, TITLE_CELLS), used
 
 
 def children(folder):
-    with contextlib.suppress(OSError), os.scandir(folder) as entries:
+    """The entries of a folder. One that does not exist has none."""
+    with contextlib.suppress(FileNotFoundError), os.scandir(folder) as entries:
         return list(entries)
     return []
 
 
 def session_files(root):
-    """Native's session files as (modified, size, path), newest first. Links are left out, as they can lead elsewhere."""
-    found = []
+    """Native's session files as (modified, size, path), newest first, and whether everything could be read.
+
+    Links are left out, as they can lead elsewhere. A `root` that cannot be
+    read raises, because it must not look like one without sessions.
+    """
+    found, complete = [], True
     for folder in children(root):
-        for file in children(folder.path) if folder.is_dir(follow_symlinks=False) else ():
-            with contextlib.suppress(OSError):
+        try:
+            files = children(folder.path) if folder.is_dir(follow_symlinks=False) else ()
+        except OSError:
+            files, complete = (), False
+        for file in files:
+            try:
                 if file.name.endswith(".jsonl") and file.is_file(follow_symlinks=False):
                     stat = os.lstat(file.path)
                     found.append((stat.st_mtime_ns, stat.st_size, file.path))
-    return sorted(found, reverse=True)
+            except OSError:
+                complete = False
+    return sorted(found, reverse=True), complete
 
 
 async def scan(root, known, seconds):
     """Describe every session file. `known` holds the facts of files read before.
 
-    Return the rows and whether all files were read. A file that cannot be read
-    is left out: one damaged file must not hide the other sessions.
+    Return the rows and whether all files were read. One bad file must not hide
+    the other sessions, so it is left out.
     """
     deadline = time.monotonic() + seconds
-    rows, complete = [], True
-    for modified, size, filename in session_files(root):
+    files, complete = session_files(root)
+    rows = []
+    for modified, size, filename in files:
         stamp = f"{size}:{modified}"
         facts = known.get(filename)
         if facts is None or facts[0] != stamp:
@@ -84,7 +101,10 @@ async def scan(root, known, seconds):
                 complete = False
                 continue
             try:
-                facts = [stamp, *await describe(filename, size)]
+                facts = [stamp, *await describe(filename, size, modified)]
+            except OSError:
+                complete = False  # Unlike a damaged file, it can be a good session.
+                continue
             except Exception:
                 continue
         rows.append(dict(zip(("stamp", "id", "cwd", "title", "updated"), facts), file=filename))

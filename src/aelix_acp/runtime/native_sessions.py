@@ -102,8 +102,9 @@ def adopt(db, session_id, cwd, profile):
 def release(db, session_id):
     """Undo `adopt` after a load that failed: ACP does not serve this session yet."""
     with db:
-        for table, key in (("sessions", "id"), ("preferences", "session_id"), ("events", "session_id")):
-            db.execute(f"DELETE FROM {table} WHERE {key}=?", (session_id,))
+        db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+        for table in ("preferences", "events", "recovered_history", "turns", "fork_points"):
+            db.execute(f"DELETE FROM {table} WHERE session_id=?", (session_id,))
 
 
 async def scan(args, known):

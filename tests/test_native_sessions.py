@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,14 @@ class CatalogIndexTests(unittest.IsolatedAsyncioTestCase):
         return {"id": "native", "file": str(self.folder / "a.jsonl"), "cwd": str(self.folder), "title": "Title",
                 "updated": 7, "stamp": "1:2", **change}
 
+    def server(self):
+        """A server on a folder of its own, without an Aelix executable."""
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        server = Server(SimpleNamespace(state_dir=str(folder), profile="coding", aelix=str(self.folder / "no-aelix")))
+        # Cleanups run in reverse order. Windows does not remove a folder that holds an open file.
+        self.addCleanup(server.db.close)
+        return folder, server
+
     def test_only_sessions_native_can_reopen_here_are_offered(self):
         self.assertEqual(native_sessions.index_row(self.entry(), {}),
                          ("native", str(self.folder / "a.jsonl"), str(self.folder), "Title", 7, "1:2", True))
@@ -65,38 +74,67 @@ class CatalogIndexTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(error.exception.code, -32602)
 
     async def test_a_failed_open_keeps_the_record_of_the_adapter_that_serves_the_session(self):
-        with tempfile.TemporaryDirectory() as directory:
-            folder = str(Path(directory).resolve())
-            server = Server(SimpleNamespace(state_dir=directory, profile="coding", aelix=str(Path(folder, "no-aelix"))))
-            self.addCleanup(server.db.close)
-            Path(folder, "native.jsonl").touch()
-            row = native_sessions.index_row(self.entry(file=str(Path(folder, "native.jsonl")), cwd=folder), {})
-            native_sessions.replace(server.db, [row])
-            params = {"sessionId": "native", "cwd": folder, "mcpServers": []}
-            for served in (False, True):
-                refusal = self.assertRaises(ProtocolError) if served else self.assertRaises(FileNotFoundError)
-                with acquire(directory, "native") if served else contextlib.nullcontext(), refusal as error:
-                    await server.dispatch("session/load", params)
-                self.assertEqual(getattr(error.exception, "code", None) == SESSION_LOCKED, served)
-                kept = server.db.execute("SELECT 1 FROM sessions WHERE id='native'").fetchone()
-                self.assertEqual(kept is not None, served)
+        folder, server = self.server()
+        file = folder / "native.jsonl"
+        file.touch()
+        native_sessions.replace(server.db, [native_sessions.index_row(self.entry(file=str(file), cwd=str(folder)), {})])
+        with server.db:
+            server.db.execute("INSERT INTO recovered_history VALUES('native',-1,NULL)")
+        for served in (False, True):
+            # Windows starts native through a gate process, so there a missing executable is a closed stream.
+            with (acquire(str(folder), "native") if served else contextlib.nullcontext(),
+                  self.assertRaises((FileNotFoundError, ProtocolError)) as error):
+                await server.dispatch("session/load", {"sessionId": "native", "cwd": str(folder), "mcpServers": []})
+            self.assertEqual(getattr(error.exception, "code", None) == SESSION_LOCKED, served)
+            kept = server.db.execute("SELECT 1 FROM sessions WHERE id='native'").fetchone()
+            self.assertEqual(kept is not None, served)
+            self.assertIsNone(server.db.execute("SELECT 1 FROM recovered_history").fetchone())
 
     async def test_sessions_that_acp_creates_during_a_scan_are_left_out(self):
         """A fork stores its history before its session row, and a listing can run in between."""
-        with tempfile.TemporaryDirectory() as directory:
-            server = Server(SimpleNamespace(state_dir=directory, profile="coding"))
-            self.addCleanup(server.db.close)
-            files = {name: str(Path(directory) / f"{name}.jsonl") for name in ("fork", "new", "terminal")}
+        folder, server = self.server()
+        files = {name: str(folder / f"{name}.jsonl") for name in ("fork", "new", "terminal")}
 
-            async def scan(args, known):
-                with server.db:
-                    server.db.execute("INSERT INTO pending_forks VALUES('acp-1','parent','fork',?)", (files["fork"],))
-                    server.db.execute("INSERT INTO sessions VALUES('acp-2',?,'coding',?,'new',1)", (directory, files["new"]))
-                return {"complete": False, "rows": [self.entry(id=name, file=file) for name, file in files.items()]}
-            with mock.patch.object(native_sessions, "scan", scan):
-                listed = await server.dispatch_request("session/list", NATIVE)
-            self.assertEqual([row["sessionId"] for row in listed["sessions"]], ["terminal"])
-            self.assertEqual(listed["_meta"], {native_sessions.META: {"complete": False}})
+        async def scan(args, known):
+            with server.db:
+                server.db.execute("INSERT INTO pending_forks VALUES('acp-1','parent','fork',?)", (files["fork"],))
+                server.db.execute("INSERT INTO sessions VALUES('acp-2',?,'coding',?,'new',1)", (str(folder), files["new"]))
+            return {"complete": False, "rows": [self.entry(id=name, file=file) for name, file in files.items()]}
+        with mock.patch.object(native_sessions, "scan", scan):
+            listed = await server.dispatch_request("session/list", NATIVE)
+        self.assertEqual([row["sessionId"] for row in listed["sessions"]], ["terminal"])
+        self.assertEqual(listed["_meta"], {native_sessions.META: {"complete": False}})
+
+    async def test_an_odd_time_hides_no_session(self):
+        """The C library of Windows converts only the years 1970 to 3000."""
+        _, server = self.server()
+        rows = [self.entry(id=name, file=f"/{name}.jsonl", updated=updated) for name, updated in
+                (("late", 10**15), ("usual", 1_767_312_000), ("early", -5))]
+        with mock.patch.object(native_sessions, "scan", return_value={"complete": True, "rows": rows}):
+            listed = await server.dispatch_request("session/list", NATIVE)
+        self.assertEqual([(row["sessionId"], row["updatedAt"]) for row in listed["sessions"]],
+                         [("late", "9999-12-31T23:59:59+00:00"), ("usual", "2026-01-02T00:00:00+00:00"),
+                          ("early", "1970-01-01T00:00:00+00:00")])
+
+    async def test_a_folder_that_cannot_be_read_does_not_look_empty(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.assertEqual(await catalog.scan(str(root / "missing"), {}, 60), ([], True))
+        for name in ("open", "closed"):
+            (root / name).mkdir()
+        file = root / "open/a.jsonl"
+        file.touch()
+        with self.assertRaises(OSError):
+            await catalog.scan(str(file), {}, 60)
+        stat, scandir = file.stat(), os.scandir
+        known = {str(file): [f"{stat.st_size}:{stat.st_mtime_ns}", "a", str(root), "Title", 1]}
+
+        def refuse(path):
+            if path == str(root / "closed"):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return scandir(path)
+        with mock.patch.object(os, "scandir", refuse):
+            rows, complete = await catalog.scan(str(root), known, 60)
+        self.assertEqual(([row["id"] for row in rows], complete), (["a"], False))
 
 
 @unittest.skipUnless(EXECUTABLE, "Set AELIX_ACP_TEST_AELIX to a runtime-control-v1 Aelix executable")
@@ -130,15 +168,32 @@ class CatalogScanTests(unittest.IsolatedAsyncioTestCase):
         self.path("linked").symlink_to(self.root / "outside/linked.jsonl")
         (self.sessions / "--link--").symlink_to(self.root / "outside", target_is_directory=True)
         (self.sessions / "stray.jsonl").write_text("x", encoding="utf-8")
-        if os.name != "nt" and os.geteuid():
-            write(self.path("locked"), self.root, message("m1", None, "권한 없음"))
-            self.path("locked").chmod(0)
-            (self.sessions / "--locked--").mkdir(mode=0)
-            self.addCleanup((self.sessions / "--locked--").chmod, 0o700)
         found, complete = await self.scan()
         self.assertTrue(complete)
         self.assertIn("good", found)
         self.assertLessEqual(set(found), {"good", "deep"})
+        if os.name != "nt" and os.geteuid():
+            # A session without read permission is missing from the list, so the list says so.
+            write(self.path("locked"), self.root, message("m1", None, "권한 없음"))
+            self.path("locked").chmod(0)
+            self.assertEqual(await self.scan(), (found, False))
+            self.path("locked").unlink()
+            (self.sessions / "--locked--").mkdir(mode=0)
+            self.addCleanup((self.sessions / "--locked--").chmod, 0o700)
+            self.assertEqual(await self.scan(), (found, False))
+
+    async def test_a_time_without_a_zone_hides_no_session(self):
+        """Native converts it with the C library. That of Windows refuses years before 1970 and after 3000."""
+        from aelix_coding_agent.cli import session_labels
+        for name, time in (("early", "1969-01-01T00:00:00"), ("late", "3500-01-01T00:00:00")):
+            write(self.path(name), self.root, message("m1", None, "질문", time), timestamp=time)
+            os.utime(self.path(name), (7, 7))
+        found, complete = await self.scan()
+        self.assertEqual((sorted(found), complete), (["early", "late"], True))
+        refused = OSError(errno.EINVAL, "Invalid argument")
+        with mock.patch.object(session_labels, "session_activity_epoch", side_effect=refused):
+            rows, complete = await catalog.scan(str(self.sessions), {}, 60)
+        self.assertEqual(([row["updated"] for row in rows], complete), ([7, 7], True))
 
     async def test_a_scan_that_runs_out_of_time_says_so_and_keeps_known_facts(self):
         for name in ("read", "unread"):
@@ -165,6 +220,13 @@ class NativeSessionListTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
 
     async def test_terminal_sessions_open_in_acp_and_continue_in_the_same_file(self):
         self.assertEqual(self.client.initialize_result["agentCapabilities"]["sessionCapabilities"]["list"], NATIVE)
+        # A session folder that cannot be read is not one without sessions.
+        folder = self.root / "home/.aelix/sessions"
+        folder.parent.mkdir(exist_ok=True)
+        folder.touch()
+        with self.assertRaisesRegex(RuntimeError, "native_sessions_unavailable"):
+            await self.listed()
+        folder.unlink()
         self.assertEqual(await self.listed(), [])
         await self.cli("--print", "터미널에서 시작한 질문")
         (cli_file,) = self.cli_files()

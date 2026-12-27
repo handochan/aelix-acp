@@ -877,9 +877,11 @@ class Server:
                 values.extend([updated, updated, identifier])
             rows = self.db.execute(f"SELECT id,cwd,title,updated FROM {table} WHERE " + " AND ".join(clauses) +
                                    " ORDER BY updated DESC,id DESC LIMIT 101", values).fetchall()
-            from datetime import datetime, timezone
+            from datetime import datetime, timedelta, timezone
+            # `fromtimestamp` asks the C library, and that of Windows refuses times after the year 3000.
+            epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
             result = {"sessions": [{"sessionId": r[0], "cwd": r[1], "title": r[2],
-                       "updatedAt": datetime.fromtimestamp(r[3], timezone.utc).isoformat()} for r in rows[:100]]}
+                       "updatedAt": (epoch + timedelta(seconds=r[3])).isoformat()} for r in rows[:100]]}
             if len(rows) > 100:
                 row = rows[99]
                 result["nextCursor"] = base64.urlsafe_b64encode(json.dumps([row[3], row[0]]).encode()).decode().rstrip("=")
