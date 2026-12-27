@@ -114,6 +114,7 @@ class ChildHub:
 
     def __init__(self):
         self.epoch = None
+        self.last = None  # The latest epoch native named, also after its worker ended.
         self.children: OrderedDict[str, Child] = OrderedDict()
         self.ended: OrderedDict[str, None] = OrderedDict()
         self.replacing = set()  # Lines that may replace the build and that native has not answered.
@@ -123,6 +124,8 @@ class ChildHub:
         """Native's epoch is `epoch` (None: its worker ended). Another epoch's children are gone."""
         if epoch is None:
             self.replacing.clear()
+        else:
+            self.last = epoch
         if epoch != self.epoch:
             self.epoch, self.named = epoch, False
             self.children.clear()
