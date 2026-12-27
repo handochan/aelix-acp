@@ -346,15 +346,14 @@ class SessionRelay:
                     await self.session.rpc(native_command, message=message, _timeout=None)
                     result = {"turnId": turn_id, "accepted": True, "delivery": "native-queue"}
         except asyncio.CancelledError:
-            if pixels and not issued:
-                fenced = self.image_acceptances.get(task, False)
-                outcome.set_result({"status": "completed", "result": {
-                    "accepted": False, "reason": "stale-turn" if fenced else "cancelled"}})
-                if fenced and task.uncancel() == 0:
-                    return write_result(outcome.result())
-            else:
+            if issued or not pixels:
                 outcome.set_result({"status": "unknown"})
-            raise
+                raise
+            fenced = self.image_acceptances.get(task, False)
+            outcome.set_result({"status": "completed", "result": {
+                "accepted": False, "reason": "stale-turn" if fenced else "cancelled"}})
+            if not fenced or task.uncancel() != 0:
+                raise
         except TimeoutError:
             if pixels and not issued:
                 outcome.set_result({"status": "completed", "result": {"accepted": False, "reason": "source-timeout"}})
@@ -376,6 +375,9 @@ class SessionRelay:
             release_order()
             if record is not None:
                 self.session.image_inputs.replied(record, outcome.result())
+        if record is not None and record.state == "refused":
+            # A later process learns of a refusal only from its record.
+            await self.session.image_inputs.flush()
         return write_result(outcome.result())
 
     def reserve(self, key, fingerprint):

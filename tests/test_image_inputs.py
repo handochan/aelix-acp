@@ -253,6 +253,12 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         self.inputs.withdrawn({"runningImages": [self.key(1), "f" * 32]})
         self.assertEqual([status for _, status in await self.statuses()], ["withdrawn", "withdrawn"])
 
+    async def test_a_refusal_is_stored_before_its_answer(self):
+        self.server.host_bytes.acquire.return_value = b"not an image", "digest"
+        self.assertEqual(await self.submit(), {"accepted": False, "reason": "unsupported-image"})
+        # The adapter could be lost at this very moment.
+        self.assertEqual(self.rows(), {self.key(): "refused"})
+
     async def test_an_idle_worker_with_an_empty_queue_settles_what_native_did_not_report(self):
         # v0.1.1 loses an input that Stop meets between the queue and the transcript.
         state = self.session.state
