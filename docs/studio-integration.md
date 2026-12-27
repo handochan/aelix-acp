@@ -294,6 +294,32 @@ reconstruction. The archive preserves the original representation.
 
 The native pin and Host #4 integration are coordinated under Studio D16.
 
+## Session instructions (Studio #182)
+
+A client can give the model context of its own, such as an assistant's rules or
+a skills index, without putting it in the user's first message. When
+`agentCapabilities._meta["aelix/sessionInstructions"]` is `{version:1}`, send the
+text with `session/new`, `session/load` and `session/fork`:
+
+```json
+{"_meta":{"aelix/sessionInstructions":{"version":1,"text":"[Assistant Rules]\n...\n[/Assistant Rules]"}}}
+```
+
+ACP passes `text` to native as one more `--append-system-prompt-file`, after the
+adapter profile. The model receives it in the system prompt of every turn,
+including after a profile change, a reload, a fork or a compaction
+(`tests/test_native_session_instructions.py`).
+
+Native does not write appended prompts to the session file, so the stored first
+message, the CLI's `/resume` title and transcript replay hold only what the user
+sent. ACP does not store the text either: it keeps it for workers that it
+restarts on the same connection. Send it with every new, load and fork. A load
+without it opens the session without it, as the terminal CLI does.
+
+`text` is at most 1 MiB of UTF-8, native's limit for a prompt file. A malformed
+value returns `-32602` before a worker starts, and blank text is ignored. Without
+the advertisement, a client has only the user message to carry such context.
+
 ## HEAD fork
 
 The ACP `session/fork` capability takes the registered parent ID, the same

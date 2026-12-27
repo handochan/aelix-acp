@@ -37,8 +37,8 @@ from .wire.transport import decode_frame, encode_frame, ErrorReplies, InvalidFra
 from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
-from .runtime import (forks, host_bytes, manual_approval, native_history, profile_reselection, session_lock,
-                      session_relay, transcript)
+from .runtime import (forks, host_bytes, manual_approval, native_history, profile_reselection, session_instructions,
+                      session_lock, session_relay, transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
 
 from .session import CONCURRENT_CONTROLS, LONG_CONTROLS, Session, text_content, tool_call
@@ -500,6 +500,7 @@ class Server:
         session = Session(self, identifier, cwd)
         session.studio_resources.starting_binding = binding_id
         session.client_mcp = mcp
+        session.instructions = session_instructions.requested(metadata)
         preferences = load_preferences(self.db, parent)
         head = preferences.pop("forkHead", None)
         if not isinstance(head, dict) or head.get("id") != expected_head or not isinstance(head.get("sha256"), str):
@@ -705,6 +706,7 @@ class Server:
                                                        if self.manual_approval_enabled else {}),
                                                     **({host_bytes.META_KEY: {"version": 1}} if self.host_bytes else {}),
                                                     transcript.META: transcript.VERSION,
+                                                    session_instructions.META: session_instructions.VERSION,
                                                     "aelix/errors": {"sessionLocked": SESSION_LOCKED, "turnFailedAfterDispatch": TURN_FAILED_AFTER_DISPATCH}}},
                     "_meta": {"aelix/control": {"version": 1, "methods": ["_aelix/capabilities", "_aelix/manage"],
                               "clientActionCapability": "aelix/clientActions"},
@@ -717,6 +719,7 @@ class Server:
             cwd = str(Path(require_string(params.get("cwd"), "cwd")).expanduser().resolve())
             if not isinstance(params.get("mcpServers", []), list):
                 raise ProtocolError("mcpServers must be an array")
+            instructions = session_instructions.requested(params.get("_meta"))
             if not Path(cwd).is_dir():
                 raise ProtocolError("Session cwd must be an existing directory")
             session_file = None
@@ -749,6 +752,7 @@ class Server:
                                   initial_mode=getattr(self.args, "permission_mode", "default") if method == "session/new" else None)
                 session.index_snapshot = index_snapshot
                 session.client_mcp = params.get("mcpServers", [])
+                session.instructions = instructions
                 if method == "session/load":
                     self.pending_stop_sessions[session_id] = session
                     session.studio_resources.opening_load = True
