@@ -41,7 +41,7 @@ from .runtime.extensions import extension_reference
 from .runtime.studio_resources import StudioResources, tool_lock_key
 from .runtime.managed_extensions import managed_preferences
 from .runtime.leases import acquire as acquire_lease, lease_path
-from .runtime.subagents import SubagentTracker
+from .runtime.subagents import META_KEY as SUBAGENTS_META, SubagentTracker
 from .runtime import child_relay
 from .runtime.child_hub import ChildHub
 from .runtime.children import (CHILD_META, END_STATUS, NESTED_TOOL_CALLS, NOTICES, SYNTHETIC_PREFIX, TOOL_STATUS,
@@ -90,6 +90,8 @@ CHILDREN_CLOSE_SECONDS = 45.0
 # reads "no answer from the host within 300 s" (fix round 1, P-LOW-4), and its
 # `denied` step takes the request back. The adapter's bound is a backstop past it.
 CHILD_QUESTION_SECONDS = 330.0
+# On each output of a notice turn a relay request started, beside the update (ACP #66).
+NOTICE_TURN = "aelix/noticeTurn"
 # A Studio client's opt-in to child questions alone (ACP #66). It opens no other dialog.
 CHILD_APPROVALS = "aelix/childApprovals"
 CHILD_APPROVAL_OPTIONS = {"allow_once": ("allow-once", "Allow once"),
@@ -235,6 +237,9 @@ class Session:
         self.children = ChildRoutes()
         self.child_hub = ChildHub()  # What S3 may list, read and name, ended children included.
         self.child_lists = set()  # Unanswered children/list requests: read_rpc folds their replies in order.
+        self.notice_queued = False  # This worker announced a waiting notice.
+        self.notice_request = None  # The unanswered children/notices request.
+        self.notice_origin = None  # The relay request whose notice turn is running.
         self.child_calls = set()  # Synthetic top-level cards opened for unparented children.
         self.changing = 0  # Raised while restart() or close() replaces or ends the worker.
         self.interventions = {}  # CONCURRENT_CONTROLS requests waiting for native: task -> its answer's future.
@@ -313,6 +318,7 @@ class Session:
         self.pending_tool_results.clear()
         self.controls.capabilities = {}
         self.child_approvals = False
+        self.notice_queued = False
         if self.input_relay is not None:
             self.input_relay.observe_prompt(False)
         launch_prefix = getattr(self.server.args, "aelix_arg", [])
@@ -888,6 +894,8 @@ class Session:
                 _selection_write.reply = future
             if command == "aelix_control" and kwargs.get("method") == "children/list":
                 self.child_lists.add(request_id)
+            elif command == "aelix_control" and kwargs.get("method") == "children/notices":
+                self.notice_request = request_id
             self.child_hub.written(request_id, command, kwargs.get("method"))
             self.proc.stdin.write(raw)
             await self.proc.stdin.drain()
@@ -1116,12 +1124,7 @@ class Session:
         elif kind == "aelix_child":
             await self.child_progress(event.get("event"), event.get("data"))
         elif kind == "aelix_notice":
-            # aelix-ai #612: a job notice waits; the client wakes the session with
-            # _aelix/manage children/notices. Only a client that asked gets it.
-            if self.declares(NOTICES):
-                await self.notify("_aelix/notice", {
-                    "sessionId": self.id, "event": event.get("event"),
-                    "data": event.get("data") if isinstance(event.get("data"), dict) else {}})
+            await self.notice(event)
         elif kind == "extension_ui_request":
             if self.ending:
                 # Native is being ended while its frames are still read: no one is asked.
@@ -1173,6 +1176,32 @@ class Session:
             with contextlib.suppress(ConnectionError, RuntimeError):
                 self.proc.stdin.write((json.dumps({"type": "extension_ui_response", "id": event.get("id"),
                                                    "cancelled": True}) + "\n").encode())
+
+    async def notice(self, event):
+        """aelix-ai #612: a job notice waits for the parent.
+
+        An S3 binding with the notice pair gets it as a wake key (ACP #66), also from a new
+        worker that has not told its methods yet. During an open there is no binding to
+        tell: the one that follows starts from `notice_queued`.
+        """
+        queued = event.get("event") == "queued"
+        self.notice_queued = self.notice_queued or queued
+        binding = self.child_binding()
+        if binding is None and self.child_binding_offered():
+            return
+        if (binding is not None and child_relay.NOTICE in binding.notifications
+                and (self.changing or binding.sends(child_relay.NOTICE))):
+            if queued:
+                binding.wake.queued()
+            return
+        await self.direct_notice(event)
+
+    async def direct_notice(self, event):
+        """`_aelix/notice`, for a client that asked: it wakes the session with `_aelix/manage children/notices`."""
+        if self.declares(NOTICES):
+            await self.notify("_aelix/notice", {
+                "sessionId": self.id, "event": event.get("event"),
+                "data": event.get("data") if isinstance(event.get("data"), dict) else {}})
 
     async def subagent_progress(self, name, data):
         """Show a delegated child on its parent `agent` tool call (standard ACP)."""
@@ -1303,7 +1332,12 @@ class Session:
 
     def child_replied(self, request_id):
         """Native answered a line. After one that may have replaced its hub, the client's snapshot is in doubt."""
-        if self.child_hub.answered(request_id) and (binding := self.child_binding()) is not None:
+        binding = self.child_binding()
+        if request_id is not None and request_id == self.notice_request:
+            self.notice_request = None
+            if binding is not None:
+                binding.wake.replied()
+        if self.child_hub.answered(request_id) and binding is not None:
             binding.replaced(self.child_hub.epoch)
 
     def child_listed(self, event):
@@ -1419,6 +1453,8 @@ class Session:
         was not told this session was replaced (fix round 2, N1: the two `_aelix/`
         notifications too); a `session/update` is recorded either way.
         """
+        if self.notice_origin is not None and method == "session/update" and self.turn_output(params["update"]):
+            params = {**params, "_meta": {NOTICE_TURN: {"requestId": self.notice_origin}}}
         message = {"jsonrpc": "2.0", "method": method, "params": params}
         if not self.ending:
             if (self.load_display_frames is not None and method == "session/update"
@@ -1429,6 +1465,19 @@ class Session:
         elif not getattr(self.server, "closing", False) and self.server.sessions.get(self.id) is self:
             with contextlib.suppress(ConnectionError, OSError):
                 await self.server.send(message)
+
+    def turn_output(self, update):
+        """Whether an update is what the running turn says or does.
+
+        A child of an earlier turn still reports on its own card meanwhile. That is not
+        this turn's output. Its cards are the calls this turn has started.
+        """
+        kind = update.get("sessionUpdate")
+        if kind not in ("tool_call", "tool_call_update"):
+            return kind in ("agent_message_chunk", "agent_thought_chunk")
+        meta = update.get("_meta") or {}
+        card = meta.get("parentToolCallId", update.get("toolCallId"))
+        return card in self.tools or not (CHILD_META in meta or SUBAGENTS_META in meta)
 
     async def permission(self, reader, writer):
         owner = asyncio.current_task()
@@ -2058,8 +2107,8 @@ class Session:
             input_relay=self.input_relay,
         )
 
-    async def notice_turn(self):
-        """`_aelix/manage children/notices` (aelix-ai #612): native's notice turn, run as a prompt turn.
+    async def notice_turn(self, *, origin=None, before_write=None):
+        """`children/notices` (aelix-ai #612): native's notice turn, run as a prompt turn.
 
         Called under mutation_lock. Native runs the whole turn before it answers
         `{started, placed, reason, remaining}`; the turn timeout bounds it and
@@ -2067,6 +2116,10 @@ class Session:
         answer is then `{stopReason: "cancelled"}` with no native fields, since
         native answered the cancelled request with an error. A notice it placed
         stays placed.
+
+        `origin` is the S3 relay request the turn answers (ACP #66): the turn's own output
+        names it, so the host can tell it from a user's turn. `before_write` runs in the
+        step that writes the line, and stops it by raising.
         """
         if self.done and not self.done.done():
             raise ProtocolError("A prompt is already running in this session")
@@ -2076,12 +2129,15 @@ class Session:
 
         async def send():
             sent.append(True)
+            fence = {"_before_native_write": before_write} if before_write is not None else {}
             try:
-                answer.update(await self.rpc("aelix_control", method="children/notices", params={}, _timeout=None))
+                answer.update(await self.rpc("aelix_control", method="children/notices", params={}, _timeout=None,
+                                             **fence))
             except BackendError:
                 if not self.cancelled:
                     raise
 
+        self.notice_origin = origin
         try:
             stop = await self.drive_turn(send)
         except Exception as failure:
@@ -2089,6 +2145,7 @@ class Session:
                 raise
             raise after_dispatch(failure) from None
         finally:
+            self.notice_origin = None
             await self.live_history.flush()
         return {**answer, **stop}
 

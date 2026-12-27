@@ -939,9 +939,9 @@ declared client actions is the lead's call.
 
 ACP #66 serves Studio's child view over `aelix/sessionRelay`. The frozen contract is
 [S3 delegated children](studio-93-s3-contract.md) with its
-[examples](../tests/fixtures/studio-93-s3-v1.json). `tests/test_child_relay.py` and
-`test_child_control.py` replay ACP's side of them through the real server loop. The
-direct `_aelix/manage children/` actions above are unchanged.
+[examples](../tests/fixtures/studio-93-s3-v1.json). `tests/test_child_relay.py`,
+`test_child_control.py` and `test_child_wake.py` replay ACP's side of them through the
+real server loop. The direct `_aelix/manage children/` actions above are unchanged.
 
 **Negotiation.** Offer `aelix/sessionRelay = {version:1, notifications:true}`. The
 handshake then lists the S3 names ACP implements, as an upper bound. The echo on
@@ -959,7 +959,9 @@ lost answers `-33102` at once, one it gained waits for the next open.
 | `children/steer` | `{epoch,childId,text,mode?,requestId}` | `{outcome,phase,verb,ended,reason}`. `mode` is `steer` or `follow_up` |
 | `children/wrap-up` | `{epoch,childId,requestId}` | As above with `verb:"wrap_up"` |
 | `children/stop` | `{epoch,childId,requestId}` | `{state}`, the state native saw when its stop returned, often still `running` |
+| `children/notices` | `{requestId}`, the wake key | `{started,placed,placedInTurn,reason,remaining,stopReason}`, or `{stopReason:"cancelled"}` |
 | `children/activity` (notification) | | `{epoch,children:[{id,state,end,seq}]}`, or `{epoch,resync:true}` when the client should list again |
+| `children/notice` (notification) | | `{event:"queued",data:{},requestId}` with the wake key |
 
 A page holds whole rows or records within the 256 KiB line limit. The first list page
 fixes its snapshot for 60 seconds, in the binding's shared budget of eight snapshots and
@@ -995,6 +997,29 @@ input lines in order and mints a child id for one run only.
 `tests/test_native_child_relay.py` shows both orders of a stop and a reload, an extension
 command that reloads, and two parents on the released worker. A write that is not in
 `child_relay.FENCED` is neither listed nor served.
+
+**Notices.** The `children/notice` and `children/notices` pair needs a job service and a
+listable parent. ACP gives a queued notice one key, shows it in `children/list` as
+`notice:{requestId}` and sends it once. Every tab and reconnect of the binding shares
+that key, and it buys at most one native notice turn. ACP runs the turn under
+`mutation_lock` and the activity lease, as it runs a prompt, also for the direct
+`_aelix/manage children/notices`. While something ACP drives holds that lock the answer
+is `busy`: no receipt is kept, the key stays armed, and the client tries it again when
+the parent's turn has ended. A key that is not the armed one is `stale-wake`.
+
+Once the line is written the key is spent. A turn that ran and left `remaining > 0`, or a
+notice native queues after its reply, opens the next round with a new key, sent after the
+callers of the last round have their answers. A turn that did not start, was cancelled
+or ended in an error opens none: the next queued notice does. Native's own refusal of
+a parent that is not idle comes as text, so it is `-33100` and the receipt reads
+`unknown`. A key ends with its worker and with the epoch it was seen on. A notice native
+announces while it reloads or starts belongs to what comes after.
+
+Every `agent_message_chunk`, `agent_thought_chunk` and tool update of that turn carries
+`params._meta["aelix/noticeTurn"] = {requestId}` with the JSON-RPC id of the relay request
+that started it. A child of an earlier turn that reports meanwhile does not. The mark is
+not recorded. A worker with jobs and no children keeps `_aelix/notice`; a binding
+with the pair does not get both.
 
 **Approvals.** Declare `aelix/childApprovals:true` beside the relay offer. It enables
 native child approvals for this parent and nothing else: other native dialogs stay

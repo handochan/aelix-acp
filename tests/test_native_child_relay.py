@@ -296,6 +296,58 @@ class NativeChildRelayTests(native.NativeChildrenTests):
                    for request in self.child_requests if "_THE_RELOAD" in json.dumps(request["messages"])]
         self.assertNotIn("Task: CHILD_HOLD two", reached)
 
+    async def test_a_finished_background_child_wakes_its_parent_once(self):
+        echo = await self.open_bound("yolo")
+        self.assertIn(PREFIX + "children/notices", echo["requests"])
+        self.assertIn(PREFIX + "children/notice", echo["notifications"])
+        await self.held("CHILD_HOLD first")
+        self.child_gate.set()
+        await self.until(lambda: self.notified("children/notice"))
+        (notice,) = self.notified("children/notice")
+        self.assertEqual((notice["event"], notice["data"]), ("queued", {}))
+        self.assertEqual((await self.relay("children/list"))["notice"], {"requestId": notice["requestId"]})
+
+        # Two tabs, one key, one native turn. Its output names the request that started it.
+        wake = {"requestId": notice["requestId"]}
+        turns = len(self.parent_requests)
+        first = asyncio.create_task(self.relay("children/notices", wake, timeout=120))
+        await asyncio.sleep(0)
+        origin = self.client.counter
+        second = await self.relay("children/notices", wake, timeout=120)
+        self.assertEqual(await first, second)
+        self.assertEqual({key: second[key] for key in ("started", "reason", "remaining", "stopReason")},
+                         {"started": True, "reason": None, "remaining": 0, "stopReason": "end_turn"})
+        self.assertGreaterEqual(second["placedInTurn"], second["placed"])
+        self.assertGreaterEqual(second["placed"], 1)
+        self.assertEqual((self.root / "notice.txt").read_text(), "notice")
+        self.assertEqual(len(self.parent_requests) - turns, 2)  # The tool call and the answer after it.
+        marked = [event["params"]["update"] for event in self.client.updates if event.get("method") == "session/update"
+                  and event["params"].get("_meta") == {"aelix/noticeTurn": {"requestId": origin}}]
+        self.assertIn("PARENT_DONE", "".join(update.get("content", {}).get("text", "") for update in marked
+                                             if update["sessionUpdate"] == "agent_message_chunk"))
+        written = {update["toolCallId"] for update in self.updates() if update.get("title") == "write"}
+        self.assertLessEqual(written, {update.get("toolCallId") for update in marked})
+        self.assertEqual([event for event in self.client.updates if event.get("method") == "_aelix/notice"], [])
+        self.assertEqual(await self.relay("requests/lookup", wake), {"status": "completed", "result": second})
+        self.assertIsNone((await self.relay("children/list"))["notice"])
+
+        # During a parent turn the wake is busy, keeps its key and works after that turn.
+        self.child_gate.clear()
+        await self.held("CHILD_HOLD second")
+        turns = len(self.parent_requests)
+        turn = asyncio.create_task(self.prompt("PARENT_HOLD"))
+        await self.until(lambda: len(self.parent_requests) > turns)
+        self.child_gate.set()
+        await self.until(lambda: len(self.notified("children/notice")) == 2)
+        wake = {"requestId": self.notified("children/notice")[-1]["requestId"]}
+        self.assertEqual(await self.relay("children/notices", wake), {"accepted": False, "reason": "busy"})
+        self.assertEqual(await self.relay("requests/lookup", wake), {"status": "unavailable"})
+        self.parent_gate.set()
+        self.assertEqual(await turn, {"stopReason": "end_turn"})
+        after = await self.relay("children/notices", wake, timeout=120)
+        self.assertTrue(after["started"] or after["reason"] == "nothing", after)
+        self.assertEqual(after["remaining"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
