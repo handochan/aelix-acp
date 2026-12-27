@@ -1709,8 +1709,10 @@ class Session:
         """Whether a child's question may be asked in this session's S3 binding (ACP #66).
 
         The host scopes a question by the open reply before it on stdout, so one native
-        asks during the open waits for that reply. The child must then be a live one of
-        this worker's current epoch, and native must have confirmed the approvals.
+        asks during the open waits for that reply. The binding must still be the host's: a
+        load under another one retired it, also when that load was refused. The child must
+        be a live one of this worker's current epoch, and native must have confirmed the
+        approvals.
         """
         if not self.open_reply.is_set():
             opened = asyncio.ensure_future(self.open_reply.wait())
@@ -1718,7 +1720,8 @@ class Session:
                 await asyncio.wait({opened, void}, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 opened.cancel()
-        return (not void.done() and self.child_approvals
+        binding = self.child_binding()
+        return (not void.done() and binding is not None and binding.live() and self.child_approvals
                 and self.child_hub.live(child.get("epoch"), child["id"]))
 
     async def end_children(self):
@@ -1775,7 +1778,7 @@ class Session:
             self.server.pending_stop_sessions[self.id] = self
         # Children actions are refused until this returns; close() below ends those in flight.
         self.changing += 1
-        ended_epoch = self.child_hub.epoch
+        ended_epoch = self.child_hub.last  # Its worker may have ended before this.
         self.invalidate_image_acceptance()
         if self.turn_active:
             self.dispatched = True  # Replacing the worker is itself an effect.
