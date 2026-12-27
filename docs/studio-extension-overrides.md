@@ -232,7 +232,7 @@ A refusal is `{accepted:false,reason}` with these reasons.
 |---|---|
 | `busy` | A turn, another write or a worker change is running. With `detail:"children-running"`, delegated agents are still running and the restart would end them. |
 | `extension-unavailable` | The ID is not in the snapshot. A saved override for such an ID can only be cleared, with `inherit`. |
-| `profile-changed` | The session's profile is missing, or its file changed since it was recorded. A restart could not restore it, so nothing was changed. Choose the profile again first. |
+| `profile-changed` | The session's profile is missing, or its file changed since it was recorded. A restart could not restore it, so nothing was changed. ACP checks this before the card and again after it was allowed. Choose the profile again first. |
 | `consent-required` | `cause` is `declined`, `cancelled` or `unanswered`. Nothing was changed. |
 | `apply-failed` | The restart did not succeed. `override` is the saved value. `recovered` tells whether the previous worker selection runs again. `code` is one of the codes below. `failedExtensionId` names the extension that failed verification, or is `null`. |
 | `dedup-capacity` | The binding's receipts are full. |

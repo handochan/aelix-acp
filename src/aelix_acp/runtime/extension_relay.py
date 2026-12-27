@@ -79,6 +79,8 @@ async def change(session, wanted, operation):
     cause = await approve(session, planned, operation)
     if cause is not None:
         return refusal("consent-required", **manual_approval.outcome_fields(cause, "cause"))
+    if not await restores_profile(session):
+        return refusal("profile-changed")  # It changed while the card was open.
     # From here Stop reaches the change as a management task, as it does for the slash command.
     operation.before_write()
     try:

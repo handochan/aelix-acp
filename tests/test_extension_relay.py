@@ -295,6 +295,21 @@ class OverrideRelayTests(unittest.IsolatedAsyncioTestCase):
         resources.inspect = AsyncMock(return_value=dict(resources.recorded))
         await self.assert_result("set-off")
 
+    async def test_the_profile_is_checked_again_once_the_card_was_allowed(self):
+        """The card can stay open for 45 seconds. A Stop during the second look ends the change as well."""
+        resources = self.session.studio_resources
+        resources.recorded = {"ref": {"name": "quiet", "scope": "user", "revision": "sha256:" + "a" * 64}}
+        resources.inspect = AsyncMock(side_effect=[dict(resources.recorded), None])
+        await self.assert_untouched("profile-changed", cards=1)
+
+        async def stopped(*_args, **_options):
+            if len(self.cards) == 2:
+                await self.server.dispatch("session/cancel", {"sessionId": self.session.id})
+            return dict(resources.recorded)
+        self.relay.receipts.clear()
+        resources.inspect = stopped
+        await self.assert_untouched("cancelled", cards=2)
+
     async def test_a_profile_saved_by_name_only_has_to_exist(self):
         self.session.controls.capabilities["activeAgent"] = "quiet"
         resources = self.session.studio_resources
