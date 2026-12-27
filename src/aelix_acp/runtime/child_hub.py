@@ -7,6 +7,25 @@ a tombstone, another parent's child and one never published are all absent here.
 
 Both sources are the worker's own stdout and are folded in the order it was read, so
 the latest `seq` here is never behind an answer a client already has.
+
+THE TARGET FENCE. Native's child controls take a bare id and act on the hub its harness
+build has when it admits the line. Three facts make that the hub the client chose:
+
+* `refusal` runs in the step that writes the line, to the worker whose stdout is
+  folded here, so nothing can move between the check and the pipe;
+* a hub is replaced only with its harness build, and that only by a command ACP sent
+  (`may_replace_build`). From such a line until native has answered it and then named
+  an epoch again, `refusal` admits nothing. Native starts its stdin lines in order and
+  captures its hub in the step that admits one (`rpc_mode.py` `_on_line`, `control.py`
+  `_concurrent`), so a line ACP sends later cannot come before an admitted write;
+* an id is minted for one run (`runtime.py` `_new_id`, 48 random bits) and never
+  stored, so a hub ACP has not heard of yet cannot hold it.
+
+The last one also covers an extension that keeps its command's context and reloads after
+ACP saw the command answered. Native ends the old build's children first, so their last
+frames close them here; a line that crosses them finds no such child in the new hub.
+
+`tests/test_native_child_relay.py` shows each against the released worker.
 """
 from __future__ import annotations
 
@@ -26,6 +45,26 @@ ENDED_KEPT = 64
 MAX_NAME = 128
 # The adapter's own bound on live children, against a worker that never ends one.
 LIVE_KEPT = 1024
+# What aelix-ai v0.1.1 runs on the harness build it has. The rest can replace the build:
+# `resources/reload`, `sessions/branch`, the four classic session swaps, and whatever an
+# extension's handler does under `commands/run`. A name missing here counts as one of them.
+KEEPS_BUILD = frozenset({
+    "abort", "abort_bash", "abort_retry", "bash", "compact", "cycle_model", "cycle_thinking_level", "export_html",
+    "follow_up", "get_available_models", "get_commands", "get_fork_messages", "get_last_assistant_text",
+    "get_messages", "get_session_stats", "get_state", "prompt", "set_auto_compaction", "set_auto_retry",
+    "set_follow_up_mode", "set_model", "set_session_name", "set_steering_mode", "set_thinking_level", "steer",
+    "agents/list", "agents/run", "agents/show", "agents/use", "auth/login", "auth/logout", "auth/set_api_key",
+    "auth/status", "capabilities", "children/events", "children/list", "children/notices", "children/resume",
+    "children/steer", "children/stop", "children/wrap_up", "commands/cancel", "extensions/list", "mcp/configure",
+    "mcp/status", "permissions/evaluate", "permissions/get", "permissions/set", "resources/list", "selections/list",
+    "selections/set", "settings/get", "settings/set", "tools/set_active", "transcript/list", "ui/enable",
+})
+UNKNOWN_CHILD = "unknown"
+
+
+def may_replace_build(command, method=None) -> bool:
+    """Whether native may serve this line by building its harness, and so its hub, anew."""
+    return (method if command == "aelix_control" else command) not in KEEPS_BUILD
 
 
 def native_methods(capabilities) -> frozenset:
@@ -77,19 +116,54 @@ class ChildHub:
         self.epoch = None
         self.children: OrderedDict[str, Child] = OrderedDict()
         self.ended: OrderedDict[str, None] = OrderedDict()
+        self.replacing = set()  # Lines that may replace the build and that native has not answered.
+        self.named = False  # Native named `epoch` after it answered the last of them.
 
     def follow(self, epoch):
         """Native's epoch is `epoch` (None: its worker ended). Another epoch's children are gone."""
+        if epoch is None:
+            self.replacing.clear()
         if epoch != self.epoch:
-            self.epoch = epoch
+            self.epoch, self.named = epoch, False
             self.children.clear()
             self.ended.clear()
+
+    # === the target fence ===
+
+    def written(self, request_id, command, method=None):
+        """This line is next on native's stdin."""
+        if may_replace_build(command, method):
+            self.replacing.add(request_id)
+
+    def answered(self, request_id) -> bool:
+        """Native answered `request_id`, read in order. True when its epoch has to be named again."""
+        if request_id not in self.replacing:
+            return False
+        self.replacing.discard(request_id)
+        self.named = False
+        return True
+
+    def refusal(self, epoch, child_id) -> str | None:
+        """Why no write may name this child now, or None. Call it in the step that writes the line."""
+        if self.replacing:
+            return "session-changing"
+        if self.epoch is None or epoch != self.epoch:
+            return "stale-epoch"
+        if not self.named:
+            return "session-changing"
+        child = self.children.get(child_id)
+        if child is None:
+            return UNKNOWN_CHILD
+        return "ended" if child.ended else None
+
+    # === what the worker published ===
 
     def frame(self, event, data):
         """Fold one `aelix_child` frame of the current epoch: the child it changed, or None."""
         parsed = frame_key(event, data)
         if parsed is None or parsed[0][0] != self.epoch:
             return None
+        self.named = True
         (_, child_id), seq = parsed
         child = self.children.get(child_id)
         if child is None:
@@ -110,6 +184,7 @@ class ChildHub:
         """
         if not all(map(valid_row, rows)):
             return
+        self.named = True
         children = OrderedDict()
         for row in rows:
             known = self.children.get(row["id"])

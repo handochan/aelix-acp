@@ -888,6 +888,7 @@ class Session:
                 _selection_write.reply = future
             if command == "aelix_control" and kwargs.get("method") == "children/list":
                 self.child_lists.add(request_id)
+            self.child_hub.written(request_id, command, kwargs.get("method"))
             self.proc.stdin.write(raw)
             await self.proc.stdin.drain()
             # Queue writes have their own receipts. A late drain must not
@@ -959,6 +960,7 @@ class Session:
                 del projected, messages, future
             elif envelope is not None:
                 if response := native_frames.RESPONSE.match(line):
+                    self.child_replied(response["id"].decode("ascii"))
                     future = self.pending.get(response["id"].decode("ascii"))
                     if future is not None and not future.done():
                         future.set_exception(ProtocolError("Native response exceeds the frame limit", -32603))
@@ -982,6 +984,8 @@ class Session:
                     continue
                 request_id = event.get("id")
                 future = self.pending.get(request_id)
+                if event.get("type") == "response":
+                    self.child_replied(request_id)  # Also one whose waiter gave up.
                 if event.get("type") == "response" and future is not None:
                     if request_id in self.child_lists:
                         self.child_listed(event)
@@ -1296,6 +1300,11 @@ class Session:
     def child_binding(self):
         """The S3 half of this session's relay binding, or None (child_relay.py)."""
         return self.input_relay.children if self.input_relay is not None else None
+
+    def child_replied(self, request_id):
+        """Native answered a line. After one that may have replaced its hub, the client's snapshot is in doubt."""
+        if self.child_hub.answered(request_id) and (binding := self.child_binding()) is not None:
+            binding.replaced(self.child_hub.epoch)
 
     def child_listed(self, event):
         """Fold a children/list reply where it stands among native's frames, not when its waiter resumes."""
@@ -1813,8 +1822,11 @@ class Session:
                 self.fenced.add(task)
                 task.cancel()
 
-    async def intervene(self, action, arguments):
-        """One CONCURRENT_CONTROLS request: outside mutation_lock, during a turn or agents/run."""
+    async def intervene(self, action, arguments, *, before_write=None, timeout=60):
+        """One CONCURRENT_CONTROLS request: outside mutation_lock, during a turn or agents/run.
+
+        `before_write` runs in the step that writes the line, and stops it by raising.
+        """
         if (self.changing or self._close_task is not None or self.rpc_closed
                 or self.proc is None or self.proc.returncode is not None):
             raise session_changing()
@@ -1823,7 +1835,8 @@ class Session:
         self.interventions[task] = None
         try:
             try:
-                answer = await self.rpc("aelix_control", method=action, params=arguments, _timeout=60)
+                fence = {"_before_native_write": before_write} if before_write is not None else {}
+                answer = await self.rpc("aelix_control", method=action, params=arguments, _timeout=timeout, **fence)
             except (asyncio.CancelledError, ProtocolError):
                 if task not in self.fenced:
                     raise
