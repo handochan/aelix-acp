@@ -37,8 +37,8 @@ from .wire.transport import decode_frame, encode_frame, ErrorReplies, InvalidFra
 from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
-from .runtime import (forks, host_bytes, manual_approval, native_history, profile_reselection, session_lock,
-                      session_relay, transcript)
+from .runtime import (extension_relay, forks, host_bytes, manual_approval, native_history, profile_reselection,
+                      session_lock, session_relay, transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
 
 from .session import CONCURRENT_CONTROLS, LONG_CONTROLS, Session, text_content, tool_call
@@ -86,6 +86,7 @@ class Server:
         self.active_request_ids = set()
         self.sessions = {}
         self.pending_stop_sessions = {}
+        self.restarting = {}  # Sessions replacing their worker under the binding they keep.
         self.starting_ids = set()
         self.pending = {}
         self.manual_requests = {}
@@ -573,9 +574,12 @@ class Server:
             return await self.relay_request(handler, params, response_id=response_id,
                                             manual=resource in manual_approval.LIVE_METHODS)
         if handler := session_relay.REQUESTS.get(method):
-            return await self.relay_request(handler, params)
+            return await self.relay_request(handler, params, through_restart=method == session_relay.LOOKUP_METHOD)
         if self.host_bytes is not None and (handler := session_relay.IMAGE_REQUESTS.get(method)):
             return await self.relay_request(handler, params)
+        if self.managed_extensions is not None and (handler := extension_relay.REQUESTS.get(method)):
+            return await self.relay_request(handler, params, response_id=response_id,
+                                            manual=method == extension_relay.SET, through_restart=True)
         if method.startswith(session_relay.METHOD_PREFIX):
             raise ProtocolError("Unsupported session relay method.", -32601)
         if method == "_aelix/manage" and isinstance(params.get("action"), str) and params["action"] in CONCURRENT_CONTROLS:
@@ -642,7 +646,12 @@ class Server:
                 raise ProtocolError("Saved session does not match this workspace and profile")
         return await self.dispatch_request(method, params)
 
-    async def relay_request(self, handler, params, *, manual=False, **kwargs):
+    async def relay_request(self, handler, params, *, manual=False, through_restart=False, **kwargs):
+        """One request of the session's current binding.
+
+        A session that replaces its own worker keeps its binding. A handler that answers
+        for that window by itself is served `through_restart`. Any other is refused.
+        """
         if not self.relay_enabled:
             raise ProtocolError("Session relay was not negotiated.", -32601)
         fields = {"sessionId", "bindingId", "payload"}
@@ -651,11 +660,13 @@ class Server:
         session_relay.require_fields(params, fields)
         session_id = require_string(params["sessionId"], "sessionId")
         binding_id = require_string(params["bindingId"], "bindingId")
-        session = self.sessions.get(session_id)
+        restarting = self.restarting.get(session_id) if through_restart else None
+        session = restarting or self.sessions.get(session_id)
         relay = session.input_relay if session is not None else None
-        if (relay is None or relay.binding_id != binding_id or session_id in self.starting_ids
+        if (relay is None or relay.binding_id != binding_id
                 or session.studio_resources.retired_binding == binding_id
-                or session.studio_resources.restore_operation is not None):
+                or (restarting is None and (session_id in self.starting_ids
+                                            or session.studio_resources.restore_operation is not None))):
             raise ProtocolError("Session relay binding is unavailable.", session_relay.SCOPE_DENIED)
         if "response_id" in kwargs:
             session_relay.validate_response_id(kwargs["response_id"])
@@ -688,7 +699,7 @@ class Server:
             forks.recover(self.db, self.args.state_dir)
             self.initialized = True
             self.client_capabilities = capabilities
-            relay_ad = session_relay.advertisement(capabilities)
+            relay_ad = extension_relay.advertise(session_relay.advertisement(capabilities), self.managed_extensions)
             self.relay_enabled = relay_ad is not None
             self.manual_approval_enabled = self.relay_enabled and manual_approval.offered(capabilities)
             if self.relay_enabled and host_bytes.offered(capabilities):
@@ -990,7 +1001,8 @@ class Server:
             if request_id is None and (method in {"initialize", "session/load", "session/prompt"}
                                        or method.startswith(session_relay.METHOD_PREFIX)):
                 return  # These methods are requests and require a correlated reply.
-            kwargs = {"response_id": request_id} if method in session_relay.RESOURCE_REQUESTS else {}
+            kwargs = ({"response_id": request_id}
+                      if method in session_relay.RESOURCE_REQUESTS or method in extension_relay.REQUESTS else {})
             result = await self.dispatch(method, message.get("params") or {}, **kwargs)
             if request_id is not None:
                 response = {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -1033,7 +1045,7 @@ class Server:
                 return
             if request_id is not None and not replied:
                 error = {"code": getattr(exc, "code", -32603), "message": str(exc)}
-                if method in session_relay.RESOURCE_REQUESTS or (
+                if method in session_relay.RESOURCE_REQUESTS or method in extension_relay.REQUESTS or (
                         method.startswith(session_relay.METHOD_PREFIX) and error["code"] == -32601):
                     error["message"] = "Outcome unknown." if error["code"] == -33100 else "Request refused."
                 elif isinstance(exc, ProtocolError) and exc.data is not None:

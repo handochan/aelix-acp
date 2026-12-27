@@ -1649,6 +1649,7 @@ class Session:
         if self.id in self.server.starting_ids:
             raise ProtocolError("Session is already starting", -32000)
         self.server.starting_ids.add(self.id)
+        self.server.restarting[self.id] = self  # Its binding outlives the worker and answers for it meanwhile.
         if preserve_cancellation:
             self.server.pending_stop_sessions[self.id] = self
         # Children actions are refused until this returns; close() below ends those in flight.
@@ -1721,6 +1722,7 @@ class Session:
             self.studio_resources.restore_operation = None
             self.extension_commit_started = False
             self.server.pending_stop_sessions.pop(self.id, None)
+            self.server.restarting.pop(self.id, None)
             self.server.starting_ids.discard(self.id)
             self.changing -= 1
 

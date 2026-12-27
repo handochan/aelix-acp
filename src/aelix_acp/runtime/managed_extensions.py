@@ -16,6 +16,8 @@ from ..wire.errors import ProtocolError
 META = "aelix/extensionOverrides"
 LIST = "extensions/overrides/list"
 SET = "extensions/overrides/set"
+VALUES = ("inherit", "on", "off")
+UNAVAILABLE = "managed_extension_unavailable"
 VERSION = 1
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}")
 MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", re.ASCII)
@@ -134,9 +136,11 @@ class ManagedExtensions:
                                 {"kind": "managed_extension_ambiguous"})
         return matches[0] if matches else None
 
+    def entry(self, extension_id):
+        return next((item for item in self.entries if item.id == extension_id), None)
+
     def target(self, reference):
-        by_id = next((item for item in self.entries if reference == item.id), None)
-        return by_id or self.alias(reference)
+        return self.entry(reference) or self.alias(reference)
 
     def check_external(self, references):
         for reference in references:
@@ -219,25 +223,30 @@ class ManagedExtensions:
             return await operation  # Slash commands already have a management task.
         return await run_management_task(session, operation)
 
-    async def _set(self, server, session, extension_id, value):
-        if not valid_id(extension_id) or value not in ("inherit", "on", "off"):
+    def plan(self, session, extension_id, value):
+        """The change `value` asks of this session, or None when its override is already `value`."""
+        if not valid_id(extension_id) or value not in VALUES:
             raise ProtocolError("Expected extensionId and inherit, on, or off")
-        entry = next((item for item in self.entries if item.id == extension_id), None)
         old = session.extension_overrides
-        if entry is None and (value != "inherit" or extension_id not in old):
+        if self.entry(extension_id) is None and (value != "inherit" or extension_id not in old):
             raise ProtocolError("Managed extension is unavailable", -32004,
-                                {"kind": "managed_extension_unavailable", "extensionId": extension_id})
-        override = old.get(extension_id, "inherit")
-        if override == value:
-            return await self.status(session)
-        await require_consent(server, session, "Change managed extension",
-                              {"extensionId": extension_id, "value": value})
+                                {"kind": UNAVAILABLE, "extensionId": extension_id})
+        if old.get(extension_id, "inherit") == value:
+            return None
         overrides = dict(old)
         if value == "inherit":
             overrides.pop(extension_id, None)
         else:
             overrides[extension_id] = value
-        return await session.apply_extension_override(ManagedChange(extension_id, overrides))
+        return ManagedChange(extension_id, overrides)
+
+    async def _set(self, server, session, extension_id, value):
+        change = self.plan(session, extension_id, value)
+        if change is None:
+            return await self.status(session)
+        await require_consent(server, session, "Change managed extension",
+                              {"extensionId": extension_id, "value": value})
+        return await session.apply_extension_override(change)
 
 
 def _read_entries(value):

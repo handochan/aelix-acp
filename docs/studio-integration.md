@@ -361,6 +361,7 @@ are available through the same conversation extension route as running input.
 | `tools/set-active` | `{names,requestId}` | On success, persisted `toolOverride` and native `activeTools`. An empty array explicitly enables zero tools. |
 | `selections/list` | `{kind,limit?}` or `{kind,cursor}` | Project and global scope status, selection rows, policy pending, and next cursor |
 | `selections/set` | `{scope:"project",kind,changes,requestId}` | Saved project changes, relative filenames, mismatches, and native apply status |
+| `extensions/overrides/list`, `extensions/overrides/set` | See [managed extension overrides](studio-extension-overrides.md#session-relay) | Advertised only by an adapter with a managed extension snapshot |
 | `requests/lookup` | `{requestId}` | Receipt in the original binding, with `pending`, `completed`, `unknown`, or `unavailable` status |
 
 A `ProfileRef` contains `name`, `scope` and `revision`. Its SHA-256 includes the
@@ -421,10 +422,11 @@ recovery and first-file creation returns `consent-required` with
 During opening `session/load`, ACP can issue the profile card for the
 requested session and provisional H1 binding before returning the echo. The
 card uses `operation:"load"` and `purpose:"profile-reselection"`. Live
-`_aelix/session/profiles/use` and `_aelix/session/selections/set` can issue a
-card after the binding echo. They use the opaque operation ID from
+`_aelix/session/profiles/use`, `_aelix/session/selections/set` and
+`_aelix/session/extensions/overrides/set` can issue a card after the binding
+echo. They use the opaque operation ID from
 `params._meta["aelix/manualApproval"].operation` and the corresponding purpose
-`profile-reselection` or `project-file-create`.
+`profile-reselection`, `project-file-create` or `extension-override`.
 
 Each card is a `session/request_permission` request of at most 64 KiB with a
 fresh string RPC ID, two one-shot choices (`allow-once` and `reject-once`),
@@ -448,18 +450,19 @@ A declined, cancelled, or unanswered card follows the D16 refusal or recovery
 path. ACP rechecks profile operation lifetime at native application, SQLite
 commit admission, and binding publication.
 
-Host shows a card's title, `rawInput.description` and choices. Neither card
+Host shows a card's title, `rawInput.description` and choices. No card
 carries free text from a profile or a request. The description holds only
 lines that ACP writes, and the enumerated `rawInput.consent` object holds the
 same values. The profile card shows the profile's name, which D16 validates.
 The first-file card lists the request's public selection keys, with each
 control, format, line separator and paragraph separator character escaped as
-`\uXXXX`.
+`\uXXXX`. The extension card shows the launcher's extension ID.
 
 | Purpose | `rawInput.consent` |
 |---|---|
 | `profile-reselection` | `permissionMode` and `writesNeedApproval` before and after (the session's Ask or Yolo mode, which the card leaves as it is); the profile's `approvalMode` and `scope` before and after; `changed` or `unchanged` for `tools`, `skills`, `extensions`, `delegation`, `model`, `prompt` and `description`; and `characters` before and after for the prompt and the description |
 | `project-file-create` | `permissionMode`, `writesNeedApproval`, `projectFile:".aelix/settings.json"`, `creates:true`, `kind`, and the request's public `turnOn` and `turnOff` keys |
+| `extension-override` | `permissionMode`, `writesNeedApproval`, `extensionId`, `override` before and after (`inherit`, `on` or `off`), `loaded` before and after, and `defaultEnabled` (`null` when the extension is not installed) |
 
 The profile card also shows both revisions. Its groups cover every displayed
 field except `source`, whose scope the card shows, and `approvalMode`, which

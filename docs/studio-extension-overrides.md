@@ -188,6 +188,54 @@ wins, the write rolls back, ACP reopens the saved worker and the change returns
 `-32003`. After commit admission, Stop still reaches native and the change
 returns the commit outcome.
 
+## Session relay
+
+A client outside the conversation, such as a Studio control, uses the binding of the
+[session relay](studio-integration.md#studio-session-profiles-tools-and-project-selections).
+An adapter that received a snapshot adds two names to the relay advertisement. Without
+a snapshot they are absent, and a call returns `-32601`.
+
+| Method suffix | Payload | Result |
+|---|---|---|
+| `extensions/overrides/list` | `{}`, `{limit}`, or `{cursor}` | `generation`, the rows described above sorted by `extensionId`, and `nextCursor` |
+| `extensions/overrides/set` | `{extensionId,value,requestId}` | `{accepted:true,generation,extension}` with the changed row, or `null` when the cleared extension is not installed |
+
+The list can be read during a turn. Its pages, limits and expiry are those of the other
+relay lists. A change retires the open pages.
+
+`set` uses the same stored override, restart, verification and recovery as
+`_aelix/manage`, under the relay's write rules: an idle session, a UUIDv7 `requestId`,
+one result for repeated requests, and `requests/lookup`. An accepted change is in force
+when the reply arrives, so the next prompt uses it. The binding stays the same while the
+worker is replaced. During that time a lookup returns `pending`, the list returns
+`unreadable`, and another write returns `busy`. A request with an older binding returns
+`-33102` and changes nothing.
+
+`inherit` returns to the default in the adapter's own snapshot. `defaultEnabled` shows
+that default. An app default that changed later applies when the next adapter starts.
+
+Each change needs one manual card with the purpose `extension-override`
+([manual approval v1](studio-integration.md#studio-manual-approval-v1)), in Ask and in
+Yolo sessions. An unchanged value needs no card and does not restart the worker.
+
+A refusal is `{accepted:false,reason}` with these reasons.
+
+| `reason` | Meaning |
+|---|---|
+| `busy` | A turn, another write or a worker change is running. With `detail:"children-running"`, delegated agents are still running and the restart would end them. |
+| `extension-unavailable` | The ID is not in the snapshot, and the session has no override to clear for it. |
+| `profile-changed` | The recorded profile no longer matches its file. A restart could not restore it, so nothing was changed. Choose the profile again first. |
+| `consent-required` | `cause` is `declined`, `cancelled` or `unanswered`. Nothing was changed. |
+| `apply-failed` | The restart did not succeed. `override` is the saved value. `recovered` tells whether the previous worker selection runs again. `code` is a reason from the errors above, `cancelled` after Stop, or `restart_failed`. `failedExtensionId` names the extension that failed verification, or is `null`. |
+| `dedup-capacity` | The binding's receipts are full. |
+| `unreadable`, `cursor-stale`, `result-too-large` | List refusals, as for the other relay lists. |
+
+With `recovered:false` the session is closed and its binding is refused. Open the
+conversation again. The saved override in the reply is what that start uses.
+
+`tests/fixtures/studio-7-extension-overrides-v1.json` holds the wire vectors. Studio
+keeps a byte-identical copy.
+
 ## Worker startup and recovery
 
 ACP composes the requested managed references before every worker start.
