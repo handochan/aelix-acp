@@ -322,15 +322,18 @@ class Rig:
 
     async def settle(self):
         """Let the adapter read what native said and send what it owes, then start the trace afresh."""
-        for _ in range(400):
+        quiet = 0
+        for _ in range(1000):
             before = len(self.log)
             await asyncio.sleep(0)
             busy = any(worker.stdout._buffer for worker in self.workers if worker.returncode is None)
             pumping = any(session.child_binding() is not None and session.child_binding().activity.task is not None
                           for session in self.server.sessions.values())
-            if not busy and not pumping and len(self.log) == before:
+            quiet = 0 if busy or pumping or len(self.log) != before else quiet + 1
+            if quiet == 5:
                 break
-            await asyncio.sleep(0.001)
+            if not quiet:
+                await asyncio.sleep(0.001)
         self.skip()
 
     def skip(self):
@@ -385,15 +388,22 @@ class Rig:
                         and len(actual[side]) == len(set(actual[side])) for side in ("requests", "notifications")))
 
     def implemented(self, wire):
-        """The traced lists without S3 names this branch does not serve yet."""
+        """The traced frame as this branch writes it here.
+
+        Its lists leave out S3 names the branch does not serve yet. The traced workspace is
+        a POSIX one, and ACP names a tool's locations in the form of its own platform.
+        """
         served = {*child_relay.REQUESTS, *child_relay.NOTIFICATIONS}
 
-        def narrowed(value):
+        def written(key, value):
+            if key in ("requests", "notifications"):
+                return [name for name in value if not name.startswith(PREFIX + "children/") or name in served]
+            if key == "locations":
+                return [{**place, "path": str(Path(place["path"]))} for place in value]
             if isinstance(value, dict):
-                return {key: ([name for name in item if not name.startswith(PREFIX + "children/") or name in served]
-                              if key in ("requests", "notifications") else narrowed(item)) for key, item in value.items()}
+                return {name: written(name, item) for name, item in value.items()}
             return value
-        return narrowed(wire)
+        return written(None, wire)
 
     def ambient(self, peer, message):
         """Traffic the contract lets a trace leave out."""

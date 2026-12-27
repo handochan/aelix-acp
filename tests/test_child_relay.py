@@ -470,46 +470,51 @@ class ActivityTests(ReplayCase):
                 traced = next(f["wire"] for f in CASES[name]["frames"] if f["wire"].get("method") == child_relay.ACTIVITY)
                 self.assertEqual(rig.relayed("children/activity")[before:], [traced["params"]["payload"]])
 
-    async def test_at_most_ten_frames_a_second(self):
-        tick = 0.0157  # How early a Windows timer may fire.
+    async def test_every_frame_waits_out_its_interval(self):
+        """At most ten a second however fast changes come, also where a timer fires one tick early."""
+        tick = 0.0157  # The clock tick of Windows.
         self.assertLessEqual(1 / (child_activity.INTERVAL - tick), 10)
-        rig = await self.opened(SUB_A, interval=0.06)
-        loop, times = asyncio.get_running_loop(), []
-        write = rig.pipe.write
+        rig = await self.opened(SUB_A)
+        children, waits, over = rig.session().child_hub.children, [], asyncio.Semaphore(0)
+        before = len(rig.relayed("children/activity"))
 
-        async def timed(raw, **options):
-            if b"children/activity" in raw:
-                times.append(loop.time())
-            await write(raw, **options)
-        rig.pipe.write = timed
-        rig.workers[0].child("sub-a", seq=5)
-        for seq in range(6, 40):
-            rig.workers[0].say({"type": "aelix_child", "event": "text", "data": {
-                "id": "sub-a", "seq": seq, "epoch": EPOCH, "text": str(seq)}})
-            await asyncio.sleep(0.01)
-        await rig.settle()
-        self.assertGreater(len(times), 2)
-        self.assertGreaterEqual(min(later - earlier for earlier, later in zip(times, times[1:])), 0.06 - tick - 0.005)
-        self.assertEqual(rig.relayed("children/activity")[-1]["children"][0]["seq"], 39)
+        async def sleep(interval):
+            waits.append(interval)
+            await over.acquire()
+        with patch.object(child_activity, "asyncio", SimpleNamespace(create_task=asyncio.create_task, sleep=sleep)):
+            for frame, seqs in enumerate(((5, 6, 7), (8,), (9, 10))):
+                for seq in seqs:
+                    rig.workers[0].say({"type": "aelix_child", "event": "text", "data": {
+                        "id": "sub-a", "seq": seq, "epoch": EPOCH, "text": str(seq)}})
+                await rig.until(lambda: children["sub-a"].seq == seqs[-1] and len(waits) > frame, "the changes")
+                self.assertEqual(len(rig.relayed("children/activity")), before + frame)
+                over.release()
+                await rig.until(lambda: len(rig.relayed("children/activity")) > before + frame, "the frame")
+        self.assertEqual(waits, [child_activity.INTERVAL] * 3)
+        self.assertEqual([payload["children"][0]["seq"] for payload in rig.relayed("children/activity")[before:]], [7, 8, 10])
 
     async def test_an_end_is_kept_until_it_is_sent(self):
-        rig = await self.opened(SUB_A, interval=0.05)
-        released, write = asyncio.Event(), rig.pipe.write
+        rig = await self.opened(SUB_A)
+        sending, released, write = asyncio.Event(), asyncio.Event(), rig.pipe.write
 
         async def slow(raw, **options):
             if b"children/activity" in raw:
+                sending.set()
                 await released.wait()
             await write(raw, **options)
         rig.pipe.write = slow
         worker = rig.workers[0]
         worker.say({"type": "aelix_child", "event": "text", "data": {"id": "sub-a", "seq": 5, "epoch": EPOCH, "text": "x"}})
-        await asyncio.sleep(0.1)
+        await sending.wait()
         worker.child("sub-c", seq=2, state="done", end="completed")
-        await asyncio.sleep(0.1)
+        # A blocked stdout holds the reader back too: it has read the child and not yet its end.
+        await rig.until(lambda: "sub-c" in rig.session().child_hub.children, "the child")
         released.set()
-        await rig.settle()
-        self.assertEqual([row for payload in rig.relayed("children/activity") for row in payload["children"]
-                          if row["id"] == "sub-c"], [{"id": "sub-c", "state": "done", "end": "completed", "seq": 2}])
+
+        def ended():
+            return [row for payload in rig.relayed("children/activity") for row in payload["children"] if row["end"]]
+        await rig.until(ended, "its end")
+        self.assertEqual(ended(), [{"id": "sub-c", "state": "done", "end": "completed", "seq": 2}])
 
     async def test_an_end_is_told_before_its_snapshot_is_void(self):
         """Native lists an ended child of an old epoch no more, so the hint alone would lose its end."""
@@ -654,7 +659,7 @@ class ApprovalTests(ReplayCase):
                     worker.child("sub-b", seq=9, **ending)
                 asked = rig.names["acp-q2"]
                 await rig.until(lambda: any(m.get("method") == "$/cancel_request" and m["params"] == {"requestId": asked}
-                                            for _, m in rig.log), "the take-back")
+                                            for _, m in rig.log) and self.answers(rig), "the take-back")
                 rig.send({"jsonrpc": "2.0", "id": asked,
                           "result": {"outcome": {"outcome": "selected", "optionId": "allow-always"}}})
                 await rig.settle_quietly()
