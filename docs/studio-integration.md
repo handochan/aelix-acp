@@ -539,13 +539,15 @@ worker without a session, MCP server or project, which uses native's own
 `/resume` labels and writes nothing. Files that have not changed since the last
 request are not read again. Reading stops after 20 seconds, and the next request
 reads the rest. `complete` is `false` when sessions can be missing from the
-reply: the time ran out, or a project's folder or a file could not be read.
+reply: the time ran out, a project's folder or a file could not be read, or
+files were skipped as damaged and no session was left. A title is one line of at
+most 200 characters and needs no package of native's `tui` extra.
 
 These sessions are not listed: those without a conversation, those whose folder
 no longer exists, those ACP already serves under an ID of its own, and those
 with an ID that is not 1 to 128 printable ASCII characters. A damaged file is
-skipped, and links are not followed. When the worker fails or the session folder
-itself cannot be read, the reply is `-32603` with
+skipped, and links are not followed. When the worker fails, lacks a module or
+cannot read the session folder itself, the reply is `-32603` with
 `kind: "native_sessions_unavailable"`. A session folder set with `--session-dir`
 is not supported here; `AELIX_CODING_AGENT_SESSION_DIR` is.
 

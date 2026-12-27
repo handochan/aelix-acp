@@ -9,12 +9,13 @@ import hmac
 import json
 import os
 import time
+import unicodedata
 
 # Native decides and labels a larger file without decoding all of it.
 DECODED_BYTES = 1024 * 1024
 # Native's own bound for the header line.
 HEADER_BYTES = 64 * 1024
-TITLE_CELLS = 200
+TITLE_LENGTH = 200
 SAVED_NAME = b'"session_info"'
 
 
@@ -31,6 +32,16 @@ def saved_name(filename):
                 if isinstance(entry, dict) and entry.get("type") == "session_info":
                     name = entry.get("name")
     return name.strip() if isinstance(name, str) else None
+
+
+def one_line(text):
+    """`text` as a short label: one line without control characters.
+
+    Native's own `short_field` counts terminal columns with `prompt_toolkit`. That
+    package belongs to native's `tui` extra, which a bundle can leave out.
+    """
+    cleaned = "".join(" " if unicodedata.category(character) == "Cc" else character for character in text)
+    return " ".join(cleaned.split())[:TITLE_LENGTH]
 
 
 async def describe(filename, size, modified):
@@ -52,7 +63,7 @@ async def describe(filename, size, modified):
     except (OSError, OverflowError):
         # A time without a zone goes through the C library. That of Windows refuses years before 1970 and after 3000.
         used = modified // 10**9
-    return meta.id, meta.cwd, session_labels.short_field(title, TITLE_CELLS), used
+    return meta.id, meta.cwd, one_line(title), used
 
 
 def children(folder):
@@ -88,11 +99,12 @@ async def scan(root, known, seconds):
     """Describe every session file. `known` holds the facts of files read before.
 
     Return the rows and whether all files were read. One bad file must not hide
-    the other sessions, so it is left out.
+    the other sessions, so it is left out. A module that this worker lacks is no
+    fault of a file, so it ends the scan.
     """
     deadline = time.monotonic() + seconds
     files, complete = session_files(root)
-    rows = []
+    rows, failed = [], False
     for modified, size, filename in files:
         stamp = f"{size}:{modified}"
         facts = known.get(filename)
@@ -102,12 +114,17 @@ async def scan(root, known, seconds):
                 continue
             try:
                 facts = [stamp, *await describe(filename, size, modified)]
+            except ImportError:
+                raise
             except OSError:
                 complete = False  # Unlike a damaged file, it can be a good session.
                 continue
             except Exception:
+                failed = True
                 continue
         rows.append(dict(zip(("stamp", "id", "cwd", "title", "updated"), facts), file=filename))
+    if failed and all(row["title"] is None for row in rows):
+        complete = False  # No session could be read, so the files may not be the reason.
     return rows, complete
 
 

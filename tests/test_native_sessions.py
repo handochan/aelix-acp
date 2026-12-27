@@ -182,6 +182,27 @@ class CatalogScanTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup((self.sessions / "--locked--").chmod, 0o700)
             self.assertEqual(await self.scan(), (found, False))
 
+    async def test_a_title_needs_no_package_of_the_terminal_client(self):
+        """A bundle can leave native's `tui` extra out. Every session was missing from the list then."""
+        from aelix_coding_agent.cli import session_labels
+        narrow = "one\ttwo \x1b[31m\x9b0m\x7f\u0085 three\u2003" + "x" * 300
+        self.assertEqual(catalog.one_line(narrow), session_labels.short_field(narrow, catalog.TITLE_LENGTH))
+        write(self.path("first"), self.root, message("m1", None, "첫\n질문 " + "가" * 300))
+        with mock.patch.dict(sys.modules, dict.fromkeys(("prompt_toolkit", "prompt_toolkit.utils", "rich", "wcwidth"))):
+            (row,), complete = await catalog.scan(str(self.sessions), {}, 60)
+        self.assertEqual((row["title"], complete), ("첫 질문 " + "가" * 195, True))
+
+    async def test_a_list_that_misses_every_session_is_not_complete(self):
+        from aelix_coding_agent.cli import session_labels
+        write(self.path("asked"), self.root, message("m1", None, "질문"))
+        write(self.path("unused"), self.root)  # It has no conversation, so it would not be listed anyway.
+        with mock.patch.object(session_labels, "first_user_message", side_effect=ValueError):
+            self.assertEqual(await self.scan(), (["unused"], False))
+        # A missing module is no fault of the file. The command fails, and the client reads that nothing was listed.
+        with mock.patch.object(session_labels, "first_user_message", side_effect=ModuleNotFoundError):
+            with self.assertRaises(ModuleNotFoundError):
+                await self.scan()
+
     async def test_a_time_without_a_zone_hides_no_session(self):
         """Native converts it with the C library. That of Windows refuses years before 1970 and after 3000."""
         from aelix_coding_agent.cli import session_labels
