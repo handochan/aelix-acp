@@ -106,6 +106,15 @@ def save_session(db, row, preferences, inherited_history=None):
         db.execute("DELETE FROM pending_forks WHERE session_id=?", (row[0],))
 
 
+def delete_session(db: sqlite3.Connection, session_id: str) -> None:
+    """Remove everything ACP stored for one session. Its native file is separate."""
+    db.execute("DELETE FROM preferences WHERE session_id=?", (session_id,))
+    db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+    db.execute("DELETE FROM events WHERE session_id=?", (session_id,))
+    db.execute("DELETE FROM recovered_history WHERE session_id=?", (session_id,))
+    db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
+
+
 def legacy_permission_mode(db: sqlite3.Connection, session_id: str):
     """A mode saved by the earlier Ask/Yolo adapter, which kept it in its own table."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='permission_modes'").fetchone():
