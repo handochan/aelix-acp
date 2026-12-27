@@ -455,8 +455,8 @@ class ChildBinding:
                                                   timeout=WRITE_SECONDS)
             if isinstance(answer, dict):
                 outcome = project(answer)
-        except ProtocolError as error:
-            # Past the hand-over native may have acted, whatever its error says.
+        except Exception as error:
+            # Past the hand-over native may have acted, whatever the error says, a broken pipe too.
             if not handed_over:
                 outcome = not_handed_over(error)
         finally:

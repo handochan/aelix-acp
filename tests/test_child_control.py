@@ -6,7 +6,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from aelix_acp.runtime import child_hub, child_relay, session_relay
+from aelix_acp.runtime import child_hub, child_relay, native_frames, session_relay
 from aelix_acp.runtime.profile_refs import file_identity, preview
 from aelix_acp.runtime.store import save_preferences, write_store
 from child_replay import CASES, EPOCH, OTHER_EPOCH, PREFIX, SUB_A, SUB_B, ReplayCase, control, native_row
@@ -265,6 +265,22 @@ class FenceTests(ControlCase):
         async with self.answering(rig, "children/stop", {"state": "stopped"}):
             self.assertEqual(await self.ask(rig, STOP, self.target(4, epoch=OTHER_EPOCH)), {"state": "stopped"})
 
+    async def test_a_reply_over_the_frame_limit_opens_the_fence_too(self):
+        """ACP drops such a reply. It still answers its line, or no write would pass until the worker ends."""
+        rig = await self.opened(SUB_A, offer=CASES["h2-with-image-grants"]["frames"][0]["wire"]["params"])
+        with patch.object(native_frames, "FRAME_LIMIT", 8192):
+            reload = asyncio.create_task(rig.request("_aelix/manage", {
+                "sessionId": rig.names["s-42"], "action": "resources/reload"}))
+            line = await rig.until(lambda: next((m for _, m in rig.log if control(m) == "resources/reload"), None), "the reload")
+            self.assertEqual((await self.ask(rig, STOP, self.target(1)))["reason"], "session-changing")
+            rig.workers[0].reply(line, {"cancelled": False, "padding": "x" * 9000})
+            self.assertIn("error", await reload)
+        rig.workers[0].say({"type": "aelix_child", "event": "text", "data": {
+            "id": "sub-a", "seq": 5, "epoch": EPOCH, "text": "still here"}})
+        await rig.settle()
+        async with self.answering(rig, "children/stop", {"state": "stopped"}):
+            self.assertEqual(await self.ask(rig, STOP, self.target(2)), {"state": "stopped"})
+
     async def test_an_extension_command_closes_the_fence_until_native_answers_it(self):
         """ACP stops waiting for a command at its deadline. Native may still be running it."""
         rig = await self.opened(SUB_A)
@@ -342,6 +358,14 @@ class FenceTests(ControlCase):
         rig.workers[0].exit(1)
         self.assertEqual(await stop, -33100)
         self.assertEqual([receipt.outcome.result() for receipt in relay.receipts.values()], [{"status": "unknown"}])
+
+    async def test_a_pipe_that_breaks_after_the_hand_over_leaves_the_outcome_unknown(self):
+        rig = await self.opened(SUB_A)
+        with patch.object(rig.workers[0], "drain", side_effect=ConnectionResetError("/fixture/private")):
+            self.assertEqual(await self.ask(rig, STOP, self.target(1)), -33100)
+        self.assertEqual(await self.ask(rig, LOOKUP, {"requestId": request_id(1)}), {"status": "unknown"})
+        self.assertEqual(await self.ask(rig, STOP, self.target(1)), -33100)
+        self.assertEqual(len(self.written(rig)), 1)
 
     async def test_a_fence_raised_after_the_hand_over_leaves_the_outcome_unknown(self):
         rig = await self.opened(SUB_A)

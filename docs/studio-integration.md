@@ -988,14 +988,18 @@ ended after the hand-over is `-33100` with an `unknown` receipt. ACP never repea
 Native's controls take a bare child id, so ACP proves the target itself
 (`src/aelix_acp/runtime/child_hub.py`). It checks the binding, the live method, the
 epoch and the child in the step that writes the line, to the worker whose frames and
-lists named them. Only a command ACP sends can replace native's hub in place:
-`resources/reload`, `sessions/branch`, a session switch, or an extension command that
-reloads. From that line until native has answered it and named an epoch again, writes are
-refused with `session-changing`, and the client is asked to list again. Native starts its
-input lines in order and mints a child id for one run only.
-`tests/test_native_child_relay.py` shows both orders of a stop and a reload, an extension
-command that reloads, and two parents on the released worker. A write that is not in
-`child_relay.FENCED` is neither listed nor served.
+lists named them. Native replaces its hub in place for `resources/reload`,
+`sessions/branch`, a session switch, or an extension command that reloads. ACP cannot know
+what an extension command will do, so every one counts. From such a line until native has
+answered it and named an epoch again, all three writes answer `session-changing`, Stop
+included, and the client is then asked to list again. Offer them again once that list is in.
+
+An extension that keeps its command's context can also reload later, which nothing
+announces. Native starts its input lines in order, ends the old children first and mints a
+child id for one run only. A write that crosses such a reload therefore finds no child, and
+never another one. `tests/test_native_child_relay.py` shows both orders of a stop and a
+reload, an extension command that reloads, a later reload and two parents on the released
+worker. A write that is not in `child_relay.FENCED` is neither listed nor served.
 
 **Approvals.** Declare `aelix/childApprovals:true` beside the relay offer. It enables
 native child approvals for this parent and nothing else: other native dialogs stay
