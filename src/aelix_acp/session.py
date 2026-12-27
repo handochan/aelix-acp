@@ -27,14 +27,14 @@ from .wire.process import terminate_owned
 from .stdio import write_diagnostic
 from .wire.transport import encode_frame
 from . import image_policy
-from .runtime import (forks, native_frames, native_history, profile_reselection, session_lock,
+from .runtime import (forks, native_frames, native_history, profile_reselection, session_lock, session_profile,
                       session_relay, studio_selections, transcript)
 from .runtime.controls import SessionControls, MODE_IDS
 from .runtime.context import SessionContext
 from .runtime.provider_errors import provider_failure_kind
 from .runtime.store import (LiveHistory, PROMPT_FAILURE_PREFIX, PROMPT_FAILURE_TEXT, begin_turn, confirm_adapter_input,
-                            finish_turn, legacy_permission_mode, load_preferences, recorded_turn, save_session,
-                            with_assistant_origin, write_store)
+                            delete_session, finish_turn, legacy_permission_mode, load_preferences, recorded_turn,
+                            save_session, with_assistant_origin, write_store)
 from .runtime.commands import (ALIASES, BUILTINS, PRIVATE_NATIVE_COMMANDS, SELECTOR_STARTUP_COMMAND,
                                compact_instructions, execute as execute_slash)
 from .runtime.extensions import extension_reference
@@ -96,6 +96,8 @@ CHILD_APPROVAL_OPTIONS = {"allow_once": ("allow-once", "Allow once"),
 UI_NOTIFICATIONS = frozenset({"notify", "setStatus", "setWidget", "setTitle", "authProgress"})
 # How long a worker that exited gets for its last stdout lines to be read.
 READ_TAIL_SECONDS = 2.0
+# How long a discarded start waits for native to name the file it created.
+DISCARD_STATE_SECONDS = 10.0
 STDERR_TAIL = 16 * 1024
 FRAME_LIMIT = 16 * 1024 * 1024
 # An unauthenticated loopback peer gets one bounded line for its token.
@@ -244,6 +246,7 @@ class Session:
         self.index_snapshot = None
         self.client_mcp = []  # Runtime-only: server URLs, environment and headers may contain credentials.
         self.instructions = None  # Runtime-only: the client sends them with every new, load and fork.
+        self.opening_profile = None  # session/new only: applied and recorded before the session's first save.
         self.state = {}
         self.socket_dir = None
         self.socket_server = None
@@ -325,7 +328,7 @@ class Session:
             self.index_snapshot = None
         # Re-read under the acquired lease, not the constructor's stale snapshot.
         preferences = load_preferences(self.server.db, self.id) if fork_preferences is None else fork_preferences
-        saved_agent = preferences.get("agent")
+        saved_agent = preferences.get("agent") if self.opening_profile is None else self.opening_profile["name"]
         self.studio_resources.reset(preferences)
         resume_file = session_file if fork_source is None else fork_source["target"]
         self.restore_launch_preferences(preferences)
@@ -499,7 +502,10 @@ class Session:
         if guard_selectors:
             await self.selector_startup(nonce, "begin")
         if saved_agent:
-            if self.studio_resources.recorded is not None:
+            if self.opening_profile is not None:
+                if not await self.studio_resources.open_profile(self.opening_profile):
+                    raise profile_unavailable(saved_agent)
+            elif self.studio_resources.recorded is not None:
                 if not await self.studio_resources.restore(relay_supported=session_relay.supports_running_input(self.state)):
                     raise ProtocolError("Restore or recreate that profile, then open the session again.",
                                         -32004, {"kind": "profile_unavailable", "profile": saved_agent})
@@ -557,6 +563,7 @@ class Session:
             await self.save(live=True)
         else:
             self.require_live_worker()
+        self.opening_profile = None  # A later start restores the saved record.
         return snapshot
 
     async def selector_startup(self, nonce, operation):
@@ -2154,6 +2161,33 @@ class Session:
             self.server.cleanup_tasks.add(self._close_task)
             self._close_task.add_done_callback(self.server.cleanup_tasks.discard)
         await asyncio.shield(self._close_task)
+
+    async def discard(self):
+        """End a session/new that must leave nothing behind: its worker, its ACP record and native's file."""
+        task = asyncio.create_task(self._discard())
+        self.server.cleanup_tasks.add(task)
+        task.add_done_callback(self.server.cleanup_tasks.discard)
+        await asyncio.shield(task)
+
+    async def _discard(self):
+        if not self.state:
+            # Interrupted before native named its file. A worker that is still starting answers once it is up.
+            with contextlib.suppress(ProtocolError, OSError):
+                self.state = await self.rpc("get_state", _timeout=DISCARD_STATE_SECONDS)
+        filename = self.state.get("sessionFile")
+        lease, self.lease = self.lease, None  # Held until the record is gone.
+        steps = [(self.close,), (write_store, self.server.args.state_dir, delete_session, self.id)]
+        if isinstance(filename, str):
+            steps.append((asyncio.to_thread, session_profile.discard_native_file, filename))
+        try:
+            for step, *arguments in steps:
+                try:
+                    await step(*arguments)
+                except Exception as failure:  # The other steps still run, and the client still gets its refusal.
+                    write_diagnostic(f"[aelix-acp] Could not remove a discarded session: {type(failure).__name__}")
+        finally:
+            if lease is not None:
+                lease.close()
 
     async def _close(self):
         self.raise_fence()

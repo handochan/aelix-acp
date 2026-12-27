@@ -321,6 +321,52 @@ the session without it, as the terminal CLI does.
 value returns `-32602` before a worker starts, and blank text is ignored. Without
 the advertisement, a client has only the user message to carry such context.
 
+## Session profile at start (Studio #146)
+
+Studio's teams, schedules and channels open a conversation and send its first
+turn with no user present. A client whose conversation must run under an agent
+profile from that first turn names the profile in `session/new`. When
+`agentCapabilities._meta["aelix/sessionProfile"]` is `{version:1}`, send:
+
+```json
+{"_meta":{"aelix/sessionProfile":{"version":1,"profile":{"name":"quiet","scope":"user","revision":"sha256:..."}}}}
+```
+
+`profile` is a `ProfileRef` as `profiles/list` and `profiles/show` return it
+([below](#studio-session-profiles-tools-and-project-selections)). ACP replies
+only when native runs under exactly that profile and the session has recorded
+it, as `profiles/use` does.
+
+ACP compares the whole ref with the profile that native finds under the name in
+that workspace. A trusted project's own profile of the same name is therefore a
+different ref. Native compares the ref itself when it advertises
+`profileRefGuard:1`. The pinned native does not, so ACP reads the profile,
+compares it, applies it by name, reads it back and compares again. The A to B
+to A limit of the interim pin applies here too.
+
+Any other outcome refuses the start with `-32004`. Nobody is asked to accept a
+changed profile, because the client is the one to choose again:
+
+| Outcome | `error.data` |
+|---|---|
+| No profile has the name, or native does not load it in a session (a profile with `extensions:`, an unknown tool) | `{kind:"profile_unavailable",profile:name}` |
+| The profile's scope or revision differs | `{kind:"profile_reselection_required",reason:"unanswered",recovery:{action:"restore-original-and-reopen",original:ref}}` |
+| The runtime cannot apply profiles | `{kind:"restrictions_unenforceable",methods:["agents/use"]}` |
+
+A malformed value or an unknown version returns `-32602` before a worker starts.
+A key that is present is never ignored, `null` included.
+
+A refused start leaves no session. Native writes a session file and its `.lock`
+when it starts, before any profile applies, so ACP ends the worker and removes
+both, and its own record, before it replies. It does the same when the client
+disconnects during the start. An adapter that is killed, or a native that exits
+before it names the file, can leave a file without a conversation. The CLI's
+resume lists leave such files out.
+
+`session/load` and `session/fork` do not read this key. They restore the
+recorded profile, and a changed one still needs the approval described below.
+The vectors are in `tests/fixtures/studio-146-session-profile-v1.json`.
+
 ## HEAD fork
 
 The ACP `session/fork` capability takes the registered parent ID, the same
@@ -427,9 +473,14 @@ are available through the same conversation extension route as running input.
 | `selections/set` | `{scope:"project",kind,changes,requestId}` | Saved project changes, relative filenames, mismatches, and native apply status |
 | `requests/lookup` | `{requestId}` | Receipt in the original binding, with `pending`, `completed`, `unknown`, or `unavailable` status |
 
-A `ProfileRef` contains `name`, `scope` and `revision`. Its SHA-256 includes the
-scope, resolved file URI and original Markdown bytes. Lists use a default page
-size of 40 and accept limits from 1 to 100. A binding retains up to eight
+A `ProfileRef` contains `name`, `scope` and `revision`. The revision is the
+SHA-256 of `studio-profile/1`, the scope and the source, each followed by a NUL
+byte, and then the original Markdown bytes. The source of a user or project
+profile is its resolved file URI. A bundled profile ships with the app, whose
+path can change: macOS runs a downloaded app from a random path until the user
+moves it. Its source is therefore its place in the bundle, `bundled:agents/`
+followed by the file name. Only native assigns that scope. Lists use a default
+page size of 40 and accept limits from 1 to 100. A binding retains up to eight
 snapshots with a 2 MiB total budget and a 60-second expiration. A full budget
 refuses new snapshots and preserves existing cursors until expiry or state
 invalidation. Start again when a cursor is stale. The 256 KiB reply limit reserves space for JSON-RPC

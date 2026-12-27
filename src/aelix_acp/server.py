@@ -24,7 +24,7 @@ from . import __version__
 from .wire.errors import (BackendError, ProtocolError, SESSION_LOCKED, TURN_FAILED_AFTER_DISPATCH,
                           fork_head_changed, require_object, require_string)
 from .runtime.store import (open_store, load_preferences, history_records, legacy_permission_mode,
-                            save_preferences, cache_recovered_history, display_recorded_update,
+                            save_preferences, cache_recovered_history, delete_session, display_recorded_update,
                             with_assistant_origin, write_store)
 from .runtime.controls import MODE_IDS
 from .runtime.resource_identifiers import public_text_fields
@@ -38,7 +38,7 @@ from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
 from .runtime import (forks, host_bytes, manual_approval, native_history, profile_reselection, session_instructions,
-                      session_lock, session_relay, transcript)
+                      session_lock, session_profile, session_relay, transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
 
 from .session import CONCURRENT_CONTROLS, LONG_CONTROLS, Session, text_content, tool_call
@@ -714,6 +714,7 @@ class Server:
                                                     **({host_bytes.META_KEY: {"version": 1}} if self.host_bytes else {}),
                                                     transcript.META: transcript.VERSION,
                                                     session_instructions.META: session_instructions.VERSION,
+                                                    session_profile.META: session_profile.VERSION,
                                                     "aelix/errors": {"sessionLocked": SESSION_LOCKED, "turnFailedAfterDispatch": TURN_FAILED_AFTER_DISPATCH}}},
                     "_meta": {"aelix/control": {"version": 1, "methods": ["_aelix/capabilities", "_aelix/manage"],
                               "clientActionCapability": "aelix/clientActions"},
@@ -727,6 +728,7 @@ class Server:
             if not isinstance(params.get("mcpServers", []), list):
                 raise ProtocolError("mcpServers must be an array")
             instructions = session_instructions.requested(params.get("_meta"))
+            profile = session_profile.requested(params.get("_meta")) if method == "session/new" else None
             if not Path(cwd).is_dir():
                 raise ProtocolError("Session cwd must be an existing directory")
             session_file = None
@@ -760,6 +762,7 @@ class Server:
                 session.index_snapshot = index_snapshot
                 session.client_mcp = params.get("mcpServers", [])
                 session.instructions = instructions
+                session.opening_profile = profile
                 if method == "session/load":
                     self.pending_stop_sessions[session_id] = session
                     session.studio_resources.opening_load = True
@@ -787,7 +790,7 @@ class Server:
                 if self.sessions.get(session_id) is session:
                     self.sessions.pop(session_id, None)
                 if session:
-                    await session.close()
+                    await (session.close() if profile is None else session.discard())
                 raise
             finally:
                 self.pending_stop_sessions.pop(session_id, None)
@@ -819,15 +822,7 @@ class Server:
                     if live:
                         await live.close()
                         close_completed = True
-                    def delete_records(db):
-                        db.execute("DELETE FROM preferences WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
-                        db.execute("DELETE FROM events WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM recovered_history WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM fork_points WHERE session_id=?", (session_id,))
-
-                    await write_store(self.args.state_dir, delete_records)
+                    await write_store(self.args.state_dir, delete_session, session_id)
                     if live is not None and self.sessions.get(session_id) is live:
                         self.sessions.pop(session_id)
             except BaseException:

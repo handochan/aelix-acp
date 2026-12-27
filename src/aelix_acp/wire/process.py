@@ -25,6 +25,13 @@ async def kill_windows_tree(process):
             process.kill()
 
 
+def signal_group(process, number):
+    """Signal what still runs in the process group that `process` started."""
+    # macOS answers EPERM, not ESRCH, while members that have ended are still being removed.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, number)
+
+
 async def terminate_owned(process, *, grace=5):
     """End `process` and its group: a graceful signal, then a kill after `grace` seconds."""
     if process.returncode is not None:
@@ -35,19 +42,16 @@ async def terminate_owned(process, *, grace=5):
         except OSError:
             await kill_windows_tree(process)
     else:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGTERM)
+        signal_group(process, signal.SIGTERM)
     try:
         await asyncio.wait_for(process.wait(), grace)
     except TimeoutError:
         if sys.platform == "win32":
             await kill_windows_tree(process)
         else:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+            signal_group(process, signal.SIGKILL)
         await process.wait()
     finally:
         if sys.platform != "win32":
             # The group can outlive its leader after a graceful TERM.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+            signal_group(process, signal.SIGKILL)

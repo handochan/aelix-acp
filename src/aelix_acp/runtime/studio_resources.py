@@ -675,6 +675,39 @@ class StudioResources:
         ref = self.recorded["ref"]
         return {"agent": ref["name"], "agentRef": ref, "agentPreview": self.recorded}
 
+    async def open_profile(self, ref):
+        """Apply the profile a client chose for a new session. False: it does not load.
+
+        A new session has neither a record nor a checked preview, so the check is
+        made here: the whole ref is compared before native applies the profile
+        and again after it (`apply`). Nobody is asked. A changed profile is for
+        the client to choose again.
+        """
+        operation = self.profile_operation = reselection.Operation(self, original=ref)
+        try:
+            candidate = await self.inspect(ref["name"], revision_bound=self.guarded())
+            operation.require_current()
+            if candidate is UNAVAILABLE:
+                raise ProtocolError("This Aelix runtime cannot verify the session's profile; update Aelix", -32004,
+                                    {"kind": "restrictions_unenforceable", "methods": ["agents/use"]})
+            if not isinstance(candidate, dict):
+                return False
+            if candidate["ref"] != ref:
+                raise reselection.load_error("unanswered", ref)
+            try:
+                native = await self.apply(candidate, operation)
+            except (ProtocolError, OSError):
+                operation.require_current()  # A worker that went away says nothing about the profile.
+                return False
+            if native.get("accepted") is False:
+                if native.get("currentRef") is None:
+                    return False
+                raise reselection.load_error("unanswered", ref)
+            self.recorded = candidate
+            return True
+        finally:
+            self.profile_operation = None
+
     async def restore(self, *, relay_supported):
         previous = self.recorded
         ref = previous["ref"]
