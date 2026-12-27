@@ -85,13 +85,15 @@ class NativeHistoryPageTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
             updates = page["updates"] + updates
         self.assertEqual(page["firstSequence"], 1)
         self.assertEqual(without_time(updates), everything)
-        times = [update["_meta"][META]["timestamp"] for update in updates]
+        # Native has no time for a question.
+        times = [update["_meta"][META].get("timestamp") for update in updates if update["_meta"][META]["role"] != "user"]
         self.assertEqual(times, sorted(times))
-        self.assertEqual(times[0], self.native_entries(filename)[1]["message"]["timestamp"])
+        self.assertEqual(times[0], self.native_entries(filename)[2]["message"]["timestamp"])
+        self.assertNotIn("timestamp", updates[0]["_meta"][META])
 
         end = {"sessionId": session_id, "beforeEntryId": entries(updates)[0]["entryId"]}
         self.assertEqual(await client.request(transcript.PAGE, end),
-                         {"version": 1, "nativeSessionId": session_id, "firstSequence": 1, "updates": []})
+                         {"version": 1, "nativeSessionId": session_id, "firstSequence": 1, "recovered": False, "updates": []})
         self.assertTrue(filename.read_bytes().startswith(before))
 
     async def test_a_page_stays_the_same_while_the_session_continues(self):
@@ -106,6 +108,16 @@ class NativeHistoryPageTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
                                 ({"sessionId": "another"}, "Unknown")):
             with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, message):
                 await client.request(transcript.PAGE, {**params, **change}, timeout=60)
+
+    async def test_a_damaged_session_is_readable_to_its_front(self):
+        filename, session_id, count = self.long_session(turns=300, tools=1, result_bytes=20)
+        filename.write_bytes(filename.read_bytes()[:-30])
+        client, marker, newest = await self.load(session_id, PAGES)
+        self.assertEqual((marker["recovered"], marker["totalMessages"]), (True, count - 1))
+        page = await client.request(transcript.PAGE, {
+            "sessionId": session_id, "beforeEntryId": entries(newest)[0]["entryId"], "limit": 500}, timeout=60)
+        self.assertEqual((page["recovered"], page["firstSequence"]), (True, 1))
+        self.assertEqual([entry["sequence"] for entry in entries(page["updates"] + newest)], list(range(1, count)))
 
     async def test_a_short_session_is_replayed_completely(self):
         _, session_id, count = self.long_session(turns=3)

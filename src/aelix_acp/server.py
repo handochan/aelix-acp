@@ -484,7 +484,7 @@ class Server:
             raise ProtocolError(f"limit must be an integer from 1 to {transcript.MAX_PAGE_MESSAGES}")
         await session.live_history.flush()
         recorded = [(store, sequence, display_recorded_update(update, protected=session.private_host))
-                    for store, sequence, update in history_records(self.db, session.id)]
+                    for store, sequence, update in history_records(self.db, session.id, tools_only=True)]
         page = await transcript.read_before(
             session.rpc, lambda message: self.native_message_updates(session, message, canonical=True), entry_id, limit)
         updates = []

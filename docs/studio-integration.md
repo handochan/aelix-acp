@@ -316,7 +316,9 @@ the replay covers `firstSequence` to `totalMessages`:
 
 `_aelix/transcript/page` returns the messages in front of one that the client
 already has. `limit` is 1 to 500 messages and defaults to 200. It also works
-while a turn is running.
+while a turn is running, but it can pause the streamed answer: native reads the
+whole file again after a message was stored, about 1 s for 48,000 messages. Ask
+for a page when the user needs it, not ahead.
 
 ```json
 {"jsonrpc":"2.0","id":7,"method":"_aelix/transcript/page",
@@ -324,7 +326,7 @@ while a turn is running.
 ```
 
 ```json
-{"version":1,"nativeSessionId":"native-123","firstSequence":46802,"updates":[]}
+{"version":1,"nativeSessionId":"native-123","firstSequence":46802,"recovered":false,"updates":[]}
 ```
 
 `updates` holds the same objects as the `update` of a replayed `session/update`,
@@ -336,14 +338,19 @@ An unknown entry is `native_history_unavailable`.
 - A part never starts with a tool result: a result comes with its call. A part
   can therefore hold a few messages less than the limit, or more when a single
   call has more results than the limit.
-- A page holds at most 4 MiB and drops its oldest messages first. A message that
-  exceeds this alone is replaced by `[Native message unavailable.]`.
+- A page holds about 4 MiB and drops its oldest messages first. A message that
+  exceeds this alone is replaced by `[Native message unavailable.]`. A call stays
+  with all its results, even when they exceed it together.
 - Tool card IDs are unambiguous within one part. Two parts can hold cards with
   the same raw ID. The durable key of a card is its entry.
 - Adapter updates without a call of their own come with the load. A page holds
   only the updates that belong to its calls.
 - With `pages`, replayed coordinates carry `timestamp`, the time of the native
-  message in milliseconds, where native stored one.
+  message in milliseconds, where native stored one. It stores none for a user
+  message. The message after it is the better estimate: the answer follows soon,
+  but the message in front can be hours older.
+- `recovered` means that native skipped damaged lines of the file. The pages of
+  such a session work as well.
 
 `scripts/make_long_session.py` writes a synthetic session of 48,000 messages in
 about 117 MB, the acceptance case of

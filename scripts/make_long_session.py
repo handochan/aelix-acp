@@ -17,13 +17,15 @@ import uuid
 
 
 def messages(turns, tools, result_bytes, start):
-    """Yield each turn: a question, tool calls with their results, and the answer."""
+    """Yield each turn with its times: a question, tool calls with their results, and the answer."""
     clock = start
 
     def message(role, *content, **fields):
         nonlocal clock
         clock += timedelta(seconds=1)
-        return {"role": role, "content": list(content), "timestamp": int(clock.timestamp() * 1000), **fields}
+        # Native writes no time into a user message.
+        timestamp = None if role == "user" else int(clock.timestamp() * 1000)
+        return clock, {"role": role, "content": list(content), "timestamp": timestamp, **fields}
 
     for turn in range(turns):
         yield message("user", {"type": "text", "text": f"Question {turn}"})
@@ -52,10 +54,9 @@ def write_session(root, workspace, *, turns=8000, tools=2, result_bytes=6300):
     with filename.open("x", encoding="utf-8") as stream:
         stream.write(json.dumps({"type": "session", "version": 3, "id": session_id, "timestamp": utc(start),
                                  "cwd": str(workspace)}) + "\n")
-        for message in messages(turns, tools, result_bytes, start):
+        for time, message in messages(turns, tools, result_bytes, start):
             count += 1
-            entry = {"type": "message", "id": f"{count:08x}", "parentId": parent,
-                     "timestamp": utc(datetime.fromtimestamp(message["timestamp"] / 1000, UTC)), "message": message}
+            entry = {"type": "message", "id": f"{count:08x}", "parentId": parent, "timestamp": utc(time), "message": message}
             stream.write(json.dumps(entry) + "\n")
             parent = entry["id"]
     return filename, session_id, count

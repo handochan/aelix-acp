@@ -1,12 +1,15 @@
 """Transcript/list validation and ACP recovery from recorded display events."""
 
 import base64
+import contextlib
 import json
+import sqlite3
 import unittest
 from unittest import mock
 
 from aelix_acp.runtime import transcript
 from aelix_acp.runtime.children import CHILD_META
+from aelix_acp.runtime.store import ASSISTANT_ORIGIN_META, history_records
 from aelix_acp.wire.errors import ProtocolError
 
 
@@ -286,9 +289,14 @@ class TranscriptRangeTests(unittest.IsolatedAsyncioTestCase):
         async def changing(command, *, method, params):
             answer = await self.branch(*messages)(command, method=method, params=params)
             return {**answer, "bindingId": next(bindings, "after")}
-        for rpc, entry in ((changing, "e3"), (self.branch(*messages, recovered=True), "e3"), (self.branch(*messages), "model-change")):
+
+        async def between_messages(command, *, method, params):
+            params = {**params, "leafId": "e3"} if "leafId" in params else params
+            return {**await rpc(command, method=method, params=params), "leafId": "model-change"}
+        rpc = self.branch(*messages)
+        for native, entry in ((changing, "e3"), (rpc, "unknown"), (between_messages, "model-change")):
             with self.subTest(entry=entry), self.assertRaises(ProtocolError) as error:
-                await transcript.read_before(rpc, project, entry, 1)
+                await transcript.read_before(native, project, entry, 1)
             self.assertEqual(error.exception.data, {"kind": "native_history_unavailable"})
 
     async def test_a_branch_beyond_the_replay_limit_is_readable_in_ranges(self):
@@ -314,6 +322,20 @@ class TranscriptRangeTests(unittest.IsolatedAsyncioTestCase):
                 snapshot, records(recorded), session_id="acp", nesting=True, older=older)]
             found[older] = [update.get("toolCallId", "notice") for update in updates]
         self.assertEqual(found, {False: ["call", "notice", "child:1"], True: ["call", "child:1"]})
+
+    def test_an_older_page_decodes_only_the_records_of_tool_calls(self):
+        text = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": '"toolCallId"'}}
+        call = {"sessionUpdate": "tool_call", "toolCallId": "call", "title": "read"}
+        nested = {**text, "_meta": {"parentToolCallId": "call"}}
+        with contextlib.closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE events(session_id, sequence, value)")
+            db.execute("CREATE TABLE recovered_history(session_id, position, value)")
+            values = [json.dumps(update) for update in (text, call, nested)]
+            db.executemany("INSERT INTO events VALUES('acp', ?, ?)", [*enumerate(values, 1), (4, "not decoded")])
+            db.executemany("INSERT INTO recovered_history VALUES('acp', ?, ?)", [(-1, ""), *enumerate(values)])
+            found = list(history_records(db, "acp", tools_only=True))
+        self.assertEqual(found, [("recovered", 2, call), ("recovered", 3, {**nested, "_meta": {
+            "parentToolCallId": "call", ASSISTANT_ORIGIN_META: "model"}}), ("events", 2, call), ("events", 3, nested)])
 
     def test_native_times_become_milliseconds(self):
         for value, expected in ((1798357951.84, 1798357951840), (1798357951840, 1798357951840), (1798357951840.5, 1798357951840),

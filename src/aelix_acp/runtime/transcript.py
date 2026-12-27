@@ -169,11 +169,11 @@ async def _read_newest(rpc, project, newest):
 async def _read_before(rpc, project, entry_id, limit):
     head = _page_coordinates(await rpc("aelix_control", method=METHOD, params={"limit": 1, "leafId": entry_id}), MAX_SEQUENCE)
     native, _, leaf, total, recovered = head
-    if leaf != entry_id or recovered:
+    if leaf != entry_id:
         raise native_history.InvalidHistory
     rows = await _tail(rpc, project, head, limit, PAGE_BYTES, before=entry_id)
     first = rows[0].coordinates["sequence"] if rows else total
-    return Snapshot({**VERSION, "nativeSessionId": native, "firstSequence": first}, rows)
+    return Snapshot({**VERSION, "nativeSessionId": native, "firstSequence": first, "recovered": recovered}, rows)
 
 
 async def _tail(rpc, project, head, count, budget, before=None):
