@@ -32,9 +32,8 @@ class AcpClient:
         argv.extend("--aelix-arg=" + arg for arg in prefix)
         for extension in extensions:
             argv.extend(["--extension", str(extension)])
-        # One relay reply can take the whole 256 KiB frame.
         process = await asyncio.create_subprocess_exec(*argv, cwd=str(root), env=env, stdin=-1, stdout=-1, stderr=-1,
-                                                       limit=1 << 20)
+                                                       limit=16 * 1024**2)
         client = cls(process)
         client.tasks = [asyncio.create_task(client.read()), asyncio.create_task(client.read_errors())]
         client.initialize_result = await client.request("initialize", {"protocolVersion": 1, "clientCapabilities": capabilities or {}})

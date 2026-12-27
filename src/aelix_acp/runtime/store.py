@@ -324,21 +324,26 @@ def _cache_recovered_history(directory, session_id, updates, stop):
         _recovery_transaction(db, stop, insert, batch, finish=marker)
 
 
-def history_records(db: sqlite3.Connection, session_id: str):
-    """Yield the store, stable position and display update in replay order."""
+def history_records(db: sqlite3.Connection, session_id: str, *, tools_only: bool = False):
+    """Yield the store, stable position and display update in replay order.
+
+    With `tools_only`, rows that name no tool call are skipped before they are
+    decoded. Most rows of a long session are pieces of streamed text.
+    """
+    tools = """ AND (instr(value, '"toolCallId"') OR instr(value, '"parentToolCallId"'))""" if tools_only else ""
     # A replay can await client output while this connection records live
     # updates. Keep the same cutoff for the lifetime of the cursor.
     (last,) = db.execute("SELECT max(sequence) FROM events WHERE session_id=?", (session_id,)).fetchone()
     if db.execute("SELECT 1 FROM recovered_history WHERE session_id=? AND position=-1", (session_id,)).fetchone():
         for position, value in db.execute("SELECT position,value FROM recovered_history WHERE session_id=? "
-                                          "AND position>=0 ORDER BY position", (session_id,)):
+                                          f"AND position>=0{tools} ORDER BY position", (session_id,)):
             update = json.loads(value)
             if update.get("sessionUpdate") == "agent_message_chunk":
                 # Cache membership establishes native origin for pre-upgrade rows.
                 update.setdefault("_meta", {}).setdefault(ASSISTANT_ORIGIN_META, "model")
             yield "recovered", position + 1, update
-    for sequence, value in db.execute("SELECT sequence,value FROM events WHERE session_id=? AND sequence<=? "
-                                      "ORDER BY sequence", (session_id, last)):
+    for sequence, value in db.execute("SELECT sequence,value FROM events WHERE session_id=? AND sequence<=?"
+                                      f"{tools} ORDER BY sequence", (session_id, last)):
         yield "events", sequence, json.loads(value)
 
 

@@ -22,7 +22,9 @@ TOOL_ORIGIN_META = "aelix/transcriptOrigin"  # SQLite only
 TOOL_STREAM_META = "aelix/transcriptToolStream"  # SQLite only
 METHOD = "transcript/list"
 SETTLED = "_aelix/transcript/settled"
+PAGE = "_aelix/transcript/page"
 VERSION = {"version": 1}
+PAGES = {**VERSION, "pages": 1}
 ROLES = {"user", "assistant", "toolResult"}
 DISPLAY_UPDATES = {"user_message_chunk", "agent_message_chunk", "agent_thought_chunk",
                    "tool_call", "tool_call_update", "plan"}
@@ -30,12 +32,20 @@ POSITIONS = ("entryId", "parentEntryId", "sequence")
 MAX_PART = 196_608
 MAX_BYTES = 64 * 1024**2
 MAX_ROWS = native_history.MAX_UPDATES
+MAX_SEQUENCE = 2**53 - 1
+# What a load replays of a longer branch, and what one older page can hold.
+NEWEST_MESSAGES, NEWEST_BYTES = 1000, 16 * 1024**2
+PAGE_MESSAGES, MAX_PAGE_MESSAGES, PAGE_BYTES = 200, 500, 4 * 1024**2
 CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
 
 
 def offered(capabilities):
     value = (capabilities.get("_meta") or {}).get(META)
     return isinstance(value, dict) and type(value.get("version")) is int and value["version"] == 1
+
+
+def pages_offered(capabilities):
+    return offered(capabilities) and capabilities["_meta"][META].get("pages") == 1
 
 
 def supported(capabilities):
@@ -83,6 +93,7 @@ class Row:
     coordinates: dict
     role: str
     updates: list
+    size: int = 0
 
 
 @dataclass
@@ -91,13 +102,13 @@ class Snapshot:
     rows: list[Row]
 
 
-def _page_coordinates(page):
+def _page_coordinates(page, maximum=MAX_ROWS):
     if not isinstance(page, dict):
         raise native_history.InvalidHistory
     native, binding, leaf, total = (page[key] for key in ("nativeSessionId", "bindingId", "leafId", "totalMessages"))
     recovered = page.get("recovered", False)
     if (not identifier(native) or not identifier(binding) or (leaf is not None and not identifier(leaf))
-            or type(total) is not int or not 0 <= total <= MAX_ROWS or (total and leaf is None)
+            or type(total) is not int or not 0 <= total <= maximum or (total and leaf is None)
             or type(recovered) is not bool):
         raise native_history.InvalidHistory
     return native, binding, leaf, total, recovered
@@ -114,11 +125,24 @@ def _decode_part(part, expected_offset):
     return total, block
 
 
-async def read(rpc, project):
-    """Finish a pinned scan before any display frame can be published."""
+async def read(rpc, project, *, newest=None):
+    """Finish a pinned scan before any display frame can be published.
+
+    With `newest`, only about that many messages of a longer branch are read,
+    and the marker names the first one.
+    """
+    return await _bounded(_read_all(rpc, project) if newest is None else _read_newest(rpc, project, newest))
+
+
+async def read_before(rpc, project, entry_id, limit):
+    """Read about `limit` messages in front of the message `entry_id`, on the path to it."""
+    return await _bounded(_read_before(rpc, project, entry_id, limit))
+
+
+async def _bounded(scan):
     try:
         async with asyncio.timeout(120):
-            return await _scan(rpc, project)
+            return await scan
     except ProtocolError as error:
         if error.code == SESSION_LOCKED:
             raise
@@ -127,15 +151,79 @@ async def read(rpc, project):
         raise native_history.unavailable() from None
 
 
-async def _scan(rpc, project):
+async def _read_all(rpc, project):
+    (native, _, leaf, total, recovered), rows = await _scan(rpc, project)
+    return Snapshot({**VERSION, "nativeSessionId": native, "leafId": leaf,
+                     "totalMessages": total, "recovered": recovered}, rows)
+
+
+async def _read_newest(rpc, project, newest):
+    head = _page_coordinates(await rpc("aelix_control", method=METHOD, params={"limit": 1}), MAX_SEQUENCE)
+    native, _, leaf, total, recovered = head
+    rows = await _tail(rpc, project, head, newest, NEWEST_BYTES)
+    first = rows[0].coordinates["sequence"] if rows else 1
+    return Snapshot({**VERSION, "nativeSessionId": native, "leafId": leaf, "firstSequence": first,
+                     "totalMessages": total, "recovered": recovered}, rows)
+
+
+async def _read_before(rpc, project, entry_id, limit):
+    head = _page_coordinates(await rpc("aelix_control", method=METHOD, params={"limit": 1, "leafId": entry_id}), MAX_SEQUENCE)
+    native, _, leaf, total, recovered = head
+    if leaf != entry_id:
+        raise native_history.InvalidHistory
+    rows = await _tail(rpc, project, head, limit, PAGE_BYTES, before=entry_id)
+    first = rows[0].coordinates["sequence"] if rows else total
+    return Snapshot({**VERSION, "nativeSessionId": native, "firstSequence": first, "recovered": recovered}, rows)
+
+
+async def _tail(rpc, project, head, count, budget, before=None):
+    """The last `count` messages of a pinned path. A tool result is never without its call."""
+    total = head[3] if before is None else head[3] - 1
+    while True:
+        first = max(1, total - count + 1)
+        snapshot, rows = await _scan(rpc, project, start={"leafId": head[2], "firstSequence": first},
+                                     budget=budget, before=before)
+        if snapshot != head:
+            raise native_history.InvalidHistory
+        start = next((index for index, row in enumerate(rows) if row.role != "toolResult"), len(rows))
+        if first == 1 or start < len(rows):
+            return rows if first == 1 else rows[start:]
+        count *= 2
+
+
+def _milliseconds(message):
+    """The time of a message. Native writes seconds in some messages and milliseconds in others."""
+    value = message.get("timestamp") if isinstance(message, dict) else None
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < 1e14:
+        return None
+    return int(value * 1000 if value < 1e11 else value)
+
+
+def _trim(rows, byte_count, budget):
+    """Drop the oldest messages over the budget, tool results together with their call."""
+    while byte_count > budget:
+        start = next((index for index, row in enumerate(rows) if index and row.role != "toolResult"), None)
+        if start is None:
+            break
+        byte_count -= sum(row.size for row in rows[:start])
+        del rows[:start]
+    return byte_count
+
+
+async def _scan(rpc, project, *, start=None, budget=None, before=None):
+    """Read a pinned path to its end, or up to the message `before`, which ends it.
+
+    A scan with a budget keeps the newest messages that fit, and their times.
+    """
     rows, seen, cursors = [], set(), set()
     byte_count = update_count = 0
     snapshot = fragment_key = None
     fragment = bytearray()
-    params = {"limit": 100}
+    params = {"limit": 100, **(start or {})}
+    expected = params.get("firstSequence", 1)
     while True:
         page = await rpc("aelix_control", method=METHOD, params=params)
-        current = _page_coordinates(page)
+        current = _page_coordinates(page, MAX_ROWS if budget is None else MAX_SEQUENCE)
         if snapshot is None:
             snapshot = current
         entries, cursor = page["entries"], page["nextCursor"]
@@ -145,9 +233,11 @@ async def _scan(rpc, project):
             raise native_history.InvalidHistory
         for entry in entries:
             coordinates = position(entry)
-            if (coordinates["sequence"] != len(rows) + 1 or len(rows) >= snapshot[3]
+            if (coordinates["sequence"] != expected or expected > snapshot[3]
                     or coordinates["entryId"] in seen):
                 raise native_history.InvalidHistory
+            if coordinates["entryId"] == before and expected == snapshot[3]:
+                return snapshot, rows
             if "messagePart" in entry:
                 if len(entries) != 1 or "message" in entry or "unavailable" in entry:
                     raise native_history.InvalidHistory
@@ -175,25 +265,32 @@ async def _scan(rpc, project):
                 role, projected = entry["role"], iter(())
             else:
                 raise native_history.InvalidHistory
+            if budget is not None and (timestamp := _milliseconds(message)) is not None:
+                coordinates["timestamp"] = timestamp
             row = Row(coordinates, role, [])
             for index, update in enumerate(_with_placeholder(projected, role, "unavailable" in entry)):
                 wire = replay_update(update, row, snapshot[0], index)
-                byte_count += len(json.dumps(wire, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+                row.size += len(json.dumps(wire, ensure_ascii=False, allow_nan=False).encode("utf-8"))
                 update_count += 1
-                if byte_count > MAX_BYTES or update_count > MAX_ROWS:
+                if byte_count + row.size > MAX_BYTES or update_count > MAX_ROWS:
                     raise native_history.InvalidHistory
                 row.updates.append(update)
                 if index % 128 == 127:
                     await asyncio.sleep(0)
+            if before is not None and row.size > budget:
+                # One reply has to carry the page.
+                row.updates, row.size = list(_with_placeholder(iter(()), role, True)), 0
             rows.append(row)
             seen.add(coordinates["entryId"])
+            expected += 1
+            byte_count += row.size
+            if budget is not None:
+                byte_count = _trim(rows, byte_count, budget)
             await asyncio.sleep(0)
         if cursor is None:
-            if fragment_key is not None or len(rows) != snapshot[3]:
+            if fragment_key is not None or expected != snapshot[3] + 1 or before is not None:
                 raise native_history.InvalidHistory
-            native, _, leaf, total, recovered = snapshot
-            return Snapshot({**VERSION, "nativeSessionId": native, "leafId": leaf,
-                             "totalMessages": total, "recovered": recovered}, rows)
+            return snapshot, rows
         cursors.add(cursor)
         params = {"limit": 100, "cursor": cursor}
 
@@ -369,8 +466,11 @@ async def _tool_overlay(recorded, native_id, selected, unique_origins, result_en
              for occurrence, fields in metadata.items()}, auxiliary, associated, links)
 
 
-async def reconcile(snapshot, recorded, *, session_id, nesting):
-    """Project native membership exactly once, preserving associated ACP metadata."""
+async def reconcile(snapshot, recorded, *, session_id, nesting, older=False):
+    """Project native membership exactly once, preserving associated ACP metadata.
+
+    An `older` page leaves out the updates without a call of their own: the load has sent them.
+    """
     native_id = snapshot.marker["nativeSessionId"]
     calls = _occurrences(snapshot.rows, native_id)
     call_counts = Counter(call_id for call_id, _ in calls.values())
@@ -448,6 +548,8 @@ async def reconcile(snapshot, recorded, *, session_id, nesting):
         meta = update["_meta"]
         parent = meta.get("parentToolCallId")
         if parent is not None and not synthetic and parent not in associated:
+            continue
+        if older and (parent is None or synthetic):
             continue
         call_id = update.get("toolCallId")
         kind = update["sessionUpdate"]

@@ -1,5 +1,28 @@
 # Productization evidence
 
+## Long sessions — 2026-12-27
+
+`session/load` of a synthetic session through ACP, with the pinned native
+`v0.1.1` wheels on macOS arm64. The complete replay is `main` at `2fca8d2`. The
+machine was heavily loaded (load average 85 to 115 on 18 cores), so compare the
+columns and do not read the times as product figures.
+
+| Session | Complete replay | Newest part first | One older page |
+|---|---|---|---|
+| 15,000 messages, 27 MB | 33 s and 50 s | 8 s and 9 s | about 0.1 s |
+| 48,000 messages, 117 MB | fails after 46 s with `native_history_unavailable` | 25 s to 28 s | 0.6 s to 0.9 s |
+
+Most of the remaining time for the largest session is the native worker's own
+start. To repeat the case, generate the session with a throwaway HOME and open
+its project folder:
+
+```sh
+python scripts/make_long_session.py "$HOME/.aelix/sessions" /path/to/project
+```
+
+The defaults write 48,000 messages. `--turns`, `--tools` and `--result-bytes`
+change the size. The file is not committed.
+
 ## Delegated children (aelix-ai #612) — 2026-11-20
 
 This run used native aelix-ai `83714045439478b17ab0c61248dc5c414435927a`,
