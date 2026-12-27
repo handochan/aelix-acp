@@ -452,6 +452,8 @@ class ImageRelayTests(unittest.IsolatedAsyncioTestCase):
         (Path(temp.name) / "image-ready").touch()
         self.session.server = self.server
         self.session.image_inputs = image_inputs.ImageInputs(self.session)
+        # Windows cannot remove the directory while a record is still being written.
+        self.addAsyncCleanup(self.session.image_inputs.flush)
         self.session.id = "session-1"
         self.session.socket_dir = temp.name
         self.session.image_generation = "generation"

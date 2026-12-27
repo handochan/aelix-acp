@@ -246,6 +246,21 @@ class ImageInputs:
             if (record := self.records.get(request)) is not None:
                 self.move(record, "withdrawn")
 
+    def waiting(self):
+        """Inputs that this worker accepted, or may have accepted, and that nothing has settled."""
+        return [record for record in self.records.values()
+                if record.state in ("queued", "unknown") and record.worker == self.session.image_generation]
+
+    def dropped(self, waiting, *, stopped):
+        """Native is idle and its queue is empty, so these earlier inputs are nowhere.
+
+        v0.1.1 reports nothing for an input it had taken from its queue, but not yet
+        stored, when Stop ended the turn.
+        """
+        for record in waiting:
+            if record.state in ("queued", "unknown"):
+                self.move(record, "withdrawn" if stopped else "undelivered")
+
     async def recover(self):
         """A queue ends with its worker. What an earlier one left open is in native's history or was never read."""
         left = [record for record in self.records.values()

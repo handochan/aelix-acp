@@ -2066,11 +2066,14 @@ class Session:
         # agent_end closes one provider attempt, not the enclosing prompt's
         # retries, overflow recovery or threshold compaction (#334 in native).
         while True:
+            waiting = self.image_inputs.waiting()  # Before the question, so its answer covers all of them.
             self.state = await self.rpc("get_state")
             streaming = self.state.get("isStreaming", self.state.get("is_streaming", False))
             if input_relay is not None:
                 input_relay.observe_prompt(streaming)
             if not streaming:
+                if self.state.get("pendingMessageCount") == 0:
+                    self.image_inputs.dropped(waiting, stopped=self.cancelled)
                 return
             if self.cancelled and self.abort_due():
                 # Native acceptance precedes before_agent_start/build_context.

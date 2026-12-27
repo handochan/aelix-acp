@@ -38,10 +38,11 @@ The hook loads for Host-negotiated workers and for generic workers reopening or 
 | `refused` | Nothing was written. `reason` is the relay's fixed code | ACP check before the write |
 | `unknown` | Written, and nothing confirms the result yet | Lost reply or native error |
 | `consumed` | Native put it into the conversation | The marker in a native `message_end`, or in the stored history |
-| `withdrawn` | Stop took it back before the model finished answering it | Native `input_withdrawn` |
+| `withdrawn` | Stop took it back before the model finished answering it | Native `input_withdrawn`, or an idle worker with an empty queue after Stop |
 | `undelivered` | Its worker ended first. The input is not in the conversation | The marker is missing from the stored history |
 
 - ACP stores the record before it writes to native. If that fails, it refuses the input as `preflight-unavailable`. After a lost adapter or worker, the next worker reads the end of native's transcript once and settles every open record. If the transcript cannot be read, the record stays `unknown`.
+- Native v0.1.1 can lose an input without any event: one it has taken from its queue, but not yet stored, when Stop cancels the turn. With a 3 MB image, 15 of 80 Stops sent 20 to 80 ms after the previous answer did this on the bare worker. At the end of each turn ACP therefore compares the inputs it still counts as accepted with native's `pendingMessageCount`. If the worker is idle and its queue is empty, none of them is waiting. They become `withdrawn` after Stop and `undelivered` otherwise.
 - A repeated request ID returns its recorded outcome, also on a later binding. Native never gets a second copy.
 - `consumed` lists the latest 16 with ID, mode and turn only, because the conversation shows them. A session keeps 64 records.
 - `input/image-dismiss` with `{requestIds}` hides outcomes the user has read. A later change of the same submission is listed again.

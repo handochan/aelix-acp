@@ -14,6 +14,7 @@ import test_running_images as images
 
 from aelix_acp import image_policy
 from aelix_acp.runtime import image_inputs, native_frames, session_relay, store, transcript
+from aelix_acp.session import Session
 from aelix_acp.wire.errors import BackendError, ProtocolError
 
 REQUEST = "019b0000000070008000000000000001"
@@ -138,6 +139,7 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         self.session.image_generation = generation
         if process:
             self.inputs = self.session.image_inputs = image_inputs.ImageInputs(self.session)
+            self.addAsyncCleanup(self.inputs.flush)
             self.inputs.load()
         await self.inputs.recover()
         self.relay = session_relay.SessionRelay(self.session, "binding-1", clock=lambda: self.now)
@@ -250,6 +252,32 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
         # Stop also takes back an input the model had read but not answered.
         self.inputs.withdrawn({"runningImages": [self.key(1), "f" * 32]})
         self.assertEqual([status for _, status in await self.statuses()], ["withdrawn", "withdrawn"])
+
+    async def test_an_idle_worker_with_an_empty_queue_settles_what_native_did_not_report(self):
+        # v0.1.1 loses an input that Stop meets between the queue and the transcript.
+        state = self.session.state
+        for number, (stopped, waiting, status) in enumerate((
+                (True, 0, "withdrawn"), (False, 0, "undelivered"), (True, 1, "queued"), (False, None, "queued")), 1):
+            with self.subTest(stopped=stopped, waiting=waiting):
+                self.session.cancelled = False
+                self.assertTrue((await self.submit(number))["accepted"])
+                late = []
+
+                async def rpc(command):
+                    self.assertEqual(command, "get_state")
+                    # Native accepts this one after it looked at its queue.
+                    late.append(self.inputs.begin(f"{number:032x}", "steer", self.turn_id, 1))
+                    self.inputs.move(late[0], "queued")
+                    return {**state, "isStreaming": False, **({} if waiting is None else {"pendingMessageCount": waiting})}
+
+                self.session.cancelled = stopped
+                with patch.object(self.session, "rpc", rpc):
+                    await Session.wait_until_idle(self.session)
+                self.assertEqual(self.inputs.records[self.key(number)].state, status)
+                self.assertEqual(late[0].state, "queued")
+        earlier = self.inputs.begin("f" * 32, "steer", self.turn_id, 1)
+        earlier.state, earlier.worker = "unknown", "another worker"
+        self.assertNotIn(earlier, self.inputs.waiting())
 
     async def test_dismissal_lasts_and_a_new_fact_shows_again(self):
         await self.submit(1)
