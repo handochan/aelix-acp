@@ -62,13 +62,19 @@ def supports_running_input(state):
             and state.get("followUpMode", state.get("follow_up_mode")) in ("all", "one-at-a-time"))
 
 
+def attach(session, binding_id):
+    """Give `session` a fresh relay for `binding_id` and retire what its previous one held."""
+    if session.input_relay is not None:
+        session.studio_resources.retire_approval()
+        session.input_relay.invalidate_list_pages()
+        session.input_relay.invalidate_images()
+    session.input_relay = SessionRelay(session, binding_id)
+    return session.input_relay
+
+
 def bind_session(session, result, binding_id):
     if binding_id is not None and supports_running_input(session.state):
-        if session.input_relay is not None:
-            session.studio_resources.retire_approval()
-            session.input_relay.invalidate_list_pages()
-            session.input_relay.invalidate_images()
-        session.input_relay = SessionRelay(session, binding_id)
+        attach(session, binding_id)
         result.setdefault("_meta", {})[META_KEY] = {"bindingId": binding_id}
     return result
 
@@ -159,6 +165,7 @@ class SessionRelay:
     def __init__(self, session, binding_id, *, clock=time.monotonic):
         self.session = session
         self.binding_id = binding_id
+        self.children = None  # What this binding may do with delegated children (child_relay.py).
         # Live manual operations can start once this binding echo is queued.
         self.manual_ready = False
         self.identifiers = ResourceIdentifiers()
@@ -370,6 +377,12 @@ class SessionRelay:
             if page.snapshot_id == snapshot_id:
                 del self.list_pages[token]
 
+    def purge_list_snapshots(self):
+        now = self.clock()
+        for identifier, (_, deadline) in tuple(self.list_snapshots.items()):
+            if now >= deadline:
+                self.drop_list_snapshot(identifier)
+
     def retain_list_snapshot(self, identifier, snapshot, row_field):
         # Account for the catalog and cursors even when the client uses limit=1.
         size = len(encode_frame(snapshot)) + 384 * len(snapshot[row_field])
@@ -392,10 +405,7 @@ class SessionRelay:
 
     async def list_page(self, payload, selector, row_field, read_snapshot, *, lock=None):
         payload = require_object(payload)
-        now = self.clock()
-        for identifier, (_, deadline) in tuple(self.list_snapshots.items()):
-            if now >= deadline:
-                self.drop_list_snapshot(identifier)
+        self.purge_list_snapshots()
         if set(payload) == {"cursor"}:
             cursor = require_string(payload["cursor"], "cursor")
             page = self.list_pages.get(cursor)

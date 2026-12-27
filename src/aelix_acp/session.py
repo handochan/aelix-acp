@@ -43,6 +43,8 @@ from .runtime.managed_extensions import managed_preferences
 from .runtime.session_instructions import arguments as instruction_arguments, discard as discard_instructions
 from .runtime.leases import acquire as acquire_lease, lease_path
 from .runtime.subagents import SubagentTracker
+from .runtime import child_relay
+from .runtime.child_hub import ChildHub
 from .runtime.children import (CHILD_META, END_STATUS, NESTED_TOOL_CALLS, NOTICES, SYNTHETIC_PREFIX, TOOL_STATUS,
                                ChildRoutes, terminal)
 
@@ -89,6 +91,8 @@ CHILDREN_CLOSE_SECONDS = 45.0
 # reads "no answer from the host within 300 s" (fix round 1, P-LOW-4), and its
 # `denied` step takes the request back. The adapter's bound is a backstop past it.
 CHILD_QUESTION_SECONDS = 330.0
+# A Studio client's opt-in to child questions alone (ACP #66). It opens no other dialog.
+CHILD_APPROVALS = "aelix/childApprovals"
 CHILD_APPROVAL_OPTIONS = {"allow_once": ("allow-once", "Allow once"),
                           "allow_always": ("allow-always", "Allow for this agent"),
                           "reject_once": ("reject-once", "Reject")}
@@ -229,7 +233,11 @@ class Session:
         self.unstarted = set()  # Dialog tasks not yet run: answer_unstarted answers one cancelled before it ran.
         # Open child questions: a future set when the question is void -> (epoch, child id, call id).
         self.questions = {}
+        self.child_approvals = False  # Native confirmed that this worker's children may ask the client.
+        self.open_reply = asyncio.Event()  # The open reply that names the S3 binding is on stdout.
         self.children = ChildRoutes()
+        self.child_hub = ChildHub()  # What S3 may list, read and name, ended children included.
+        self.child_lists = set()  # Unanswered children/list requests: read_rpc folds their replies in order.
         self.child_calls = set()  # Synthetic top-level cards opened for unparented children.
         self.changing = 0  # Raised while restart() or close() replaces or ends the worker.
         self.interventions = {}  # CONCURRENT_CONTROLS requests waiting for native: task -> its answer's future.
@@ -310,6 +318,7 @@ class Session:
         self.tool_occurrences.clear()
         self.pending_tool_results.clear()
         self.controls.capabilities = {}
+        self.child_approvals = False
         if self.input_relay is not None:
             self.input_relay.observe_prompt(False)
         launch_prefix = getattr(self.server.args, "aelix_arg", [])
@@ -548,10 +557,17 @@ class Session:
                     await self.controls.set(config_id, config[config_id], publish=False)
         metadata = getattr(self.server, "client_capabilities", {}).get("_meta", {})
         client_actions = metadata.get("aelix/clientActions") is True
-        relay_selections = self.studio_resources.binding() is not None and studio_selections.SET in methods
-        if (client_actions or relay_selections) and "ui/enable" in methods:
-            await self.rpc("aelix_control", method="ui/enable",
-                           params=ui_enable_params(methods if client_actions else ()))
+        relay_worker = self.studio_resources.binding() is not None
+        relay_selections = relay_worker and studio_selections.SET in methods
+        child_approvals = "children/list" in methods and (
+            client_actions or (self.child_binding_offered() and metadata.get(CHILD_APPROVALS) is True))
+        if (client_actions or relay_selections or child_approvals) and "ui/enable" in methods:
+            # The worker's one ui/enable (ACP #66): native reads an omitted childApprovals as
+            # false and takes its child approver back, so a later call would undo this one.
+            answer = await self.rpc("aelix_control", method="ui/enable", params=(
+                {"enabled": True, "childApprovals": child_approvals} if relay_worker else ui_enable_params(methods)))
+            self.child_approvals = (child_approvals and answer.get("enabled") is True
+                                    and answer.get("childApprovals") is True)
         if guard_selectors:
             await self.selector_startup(nonce, "finish")
         snapshot = None
@@ -882,6 +898,8 @@ class Session:
                 _before_native_write()
             if _selection_write is not None:
                 _selection_write.reply = future
+            if command == "aelix_control" and kwargs.get("method") == "children/list":
+                self.child_lists.add(request_id)
             self.proc.stdin.write(raw)
             await self.proc.stdin.drain()
             # Queue writes have their own receipts. A late drain must not
@@ -908,6 +926,7 @@ class Session:
             if _selection_write is not None:
                 _selection_write.reply = None
             self.pending.pop(request_id, None)
+            self.child_lists.discard(request_id)
             if pending_commands is not None:
                 pending_commands.pop(request_id, None)
             if _project_history:
@@ -976,6 +995,8 @@ class Session:
                 request_id = event.get("id")
                 future = self.pending.get(request_id)
                 if event.get("type") == "response" and future is not None:
+                    if request_id in self.child_lists:
+                        self.child_listed(event)
                     if not future.done():
                         self.complete_rpc(future, event, self.pending_commands.get(request_id))
                 else:
@@ -1193,6 +1214,9 @@ class Session:
         routed = self.children.accept(name, data)
         if self.children.epoch != epoch:
             self.epoch_changed()
+        changed = self.child_hub.frame(name, data)
+        if changed is not None and (binding := self.child_binding()) is not None:
+            binding.child_changed(data["id"], changed)
         if isinstance(data, dict) and (terminal(name, data) or (
                 name == "approval" and data.get("step") in ("withdrawn", "denied"))):
             # Native has dropped the question (fix round 1, P-LOW-1): the child ended, or
@@ -1270,6 +1294,9 @@ class Session:
         """Native's epoch is newer (a frame, or a children/list or children/events reply): its questions are void."""
         current = self.children.epoch
         self.void_questions(lambda key: key[0] != current)
+        self.child_hub.follow(current)
+        if (binding := self.child_binding()) is not None:
+            binding.epoch_changed()
 
     def observe_epoch(self, epoch):
         if isinstance(epoch, str) and epoch:
@@ -1277,6 +1304,20 @@ class Session:
             self.children.observe(epoch)
             if self.children.epoch != before:
                 self.epoch_changed()
+
+    def child_binding(self):
+        """The S3 half of this session's relay binding, or None (child_relay.py)."""
+        return self.input_relay.children if self.input_relay is not None else None
+
+    def child_listed(self, event):
+        """Fold a children/list reply where it stands among native's frames, not when its waiter resumes."""
+        data = event.get("data") if event.get("success") is True else None
+        rows = data.get("children") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return
+        self.observe_epoch(data.get("epoch"))
+        if data.get("epoch") == self.child_hub.epoch:
+            self.child_hub.listed(rows)
 
     async def child_tool(self, name, data, card, child):
         call_id = f"{child['id']}:{data['callId']}"
@@ -1579,6 +1620,8 @@ class Session:
                     or self.children.stale(child.get("epoch")) or void.done()
                     or (self.cancelled and self.done is not None and not self.done.done())):
                 return
+            if self.child_binding_offered() and not await self.bound_question(child, void):
+                return
             name = tool.get("name") if isinstance(tool.get("name"), str) else "tool"
             args = tool.get("args") if isinstance(tool.get("args"), dict) else {}
             cwd = child.get("cwd") if isinstance(child.get("cwd"), str) else self.cwd
@@ -1613,6 +1656,29 @@ class Session:
                     self.proc.stdin.write((json.dumps({"type": "extension_ui_response", "id": event.get("id"),
                                                        **answer}) + "\n").encode())
                     await self.proc.stdin.drain()
+
+    def child_binding_offered(self):
+        """Whether this session is open, or being opened, under a binding that may carry S3."""
+        return child_relay.negotiated(self.server) and self.studio_resources.binding() is not None
+
+    async def bound_question(self, child, void):
+        """Whether a child's question may be asked in this session's S3 binding (ACP #66).
+
+        The host scopes a question by the open reply before it on stdout, so one native
+        asks during the open waits for that reply. The binding must still be the host's: a
+        load under another one retired it, also when that load was refused. The child must
+        be a live one of this worker's current epoch, and native must have confirmed the
+        approvals.
+        """
+        if not self.open_reply.is_set():
+            opened = asyncio.ensure_future(self.open_reply.wait())
+            try:
+                await asyncio.wait({opened, void}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                opened.cancel()
+        binding = self.child_binding()
+        return (not void.done() and binding is not None and binding.live() and self.child_approvals
+                and self.child_hub.live(child.get("epoch"), child["id"]))
 
     async def end_children(self):
         """The worker is gone: close each card its live children left open (fix round 1, Codex C-M3, P-LOW-2).
@@ -1668,6 +1734,7 @@ class Session:
             self.server.pending_stop_sessions[self.id] = self
         # Children actions are refused until this returns; close() below ends those in flight.
         self.changing += 1
+        ended_epoch = self.child_hub.last  # Its worker may have ended before this.
         self.invalidate_image_acceptance()
         if self.turn_active:
             self.dispatched = True  # Replacing the worker is itself an effect.
@@ -1739,6 +1806,8 @@ class Session:
             self.server.restarting.pop(self.id, None)
             self.server.starting_ids.discard(self.id)
             self.changing -= 1
+            if (binding := self.child_binding()) is not None:
+                binding.replaced(ended_epoch)
 
     def invalidate_image_acceptance(self):
         if self.input_relay is not None:
@@ -2253,6 +2322,9 @@ class Session:
             await self.end_children()
         except Exception as failure:  # A card left open must not keep the worker's resources.
             write_diagnostic(f"[aelix-acp] Could not close the children's cards: {type(failure).__name__}")
+        self.child_hub.follow(None)
+        if (binding := self.child_binding()) is not None:
+            binding.worker_ended()
         await self.live_history.flush()
         if self.worker_job:
             self.worker_job.close()

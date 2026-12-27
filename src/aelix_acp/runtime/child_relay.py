@@ -1,0 +1,351 @@
+"""Studio S3: one parent's delegated children over the session relay (ACP #66).
+
+The contract is docs/studio-93-s3-contract.md. This module holds the finite S3 table, the
+lists a binding is given for its own parent, and the binding's requests. What the worker
+published is `child_hub.ChildHub`; the coalesced hints are `child_activity.ChildActivity`.
+
+The handshake offers S3 as an upper bound to a host that takes notifications. An open reply
+narrows it to what this live worker's `capabilities.methods` proves. Every request is
+checked again when it is served: a method the worker lost is gone at once, and one it
+gained waits for the next open.
+"""
+from __future__ import annotations
+
+import uuid
+
+from . import session_relay
+from .child_activity import ChildActivity
+from .child_hub import MAX_NAME, native_methods, sequence, valid_row
+from .session_relay import (MAX_RELAY_FRAME, METHOD_PREFIX, SCOPE_DENIED, ListPage, fits_resource_reply,
+                            require_fields)
+from .studio_resources import refusal
+from ..wire.errors import BackendError, ProtocolError, require_object
+from ..wire.transport import encode_frame
+
+LIST = METHOD_PREFIX + "children/list"
+EVENTS = METHOD_PREFIX + "children/events"
+ACTIVITY = METHOD_PREFIX + "children/activity"
+
+# A page is cut by bytes. This also bounds the rows of one reply.
+MAX_PAGE_ROWS = 256
+ROW_FIELDS = ("id", "parentToolCallId", "profile", "state", "end", "seq", "lowSeq")
+# Every relay error names its class only. Native text and paths stay out of it.
+ERROR_MESSAGES = {-32602: "Invalid params", SCOPE_DENIED: "Scope denied",
+                  session_relay.OUTCOME_UNKNOWN: "Delivery unknown"}
+
+
+def scope_denied():
+    return ProtocolError(ERROR_MESSAGES[SCOPE_DENIED], SCOPE_DENIED)
+
+
+def unreadable():
+    return ProtocolError("Request refused.", -32603)
+
+
+def error_fields(code):
+    """The safe wire form of a failed child request."""
+    if code == -32601:
+        return {"code": code, "message": "Unsupported session relay method."}
+    if code not in ERROR_MESSAGES:
+        return {"code": -32603, "message": "Request refused."}
+    return {"code": code, "message": ERROR_MESSAGES[code]}
+
+
+def advertise(advertised, capabilities):
+    """The handshake's relay advertisement with S3, for a host that takes notifications."""
+    if advertised is None or capabilities["_meta"][session_relay.META_KEY]["notifications"] is not True:
+        return advertised
+    running = len(session_relay.REQUESTS)
+    requests = advertised["requests"]
+    return {**advertised, "requests": [*requests[:running], *REQUESTS, *requests[running:]],
+            "notifications": list(NOTIFICATIONS)}
+
+
+def negotiated(server):
+    """Whether this connection's handshake offered S3."""
+    advertised = getattr(server, "relay_ad", None)
+    return advertised is not None and bool(advertised["notifications"])
+
+
+def permitted(name, methods):
+    """Whether a worker with `methods` serves the S3 name `name`: its own methods and a parent it can list."""
+    return "children/list" in methods and NATIVE[name] <= methods
+
+
+def bind_session(session, result, binding_id):
+    """The open reply's relay echo: the nonce and, once S3 was offered, this parent's finite lists."""
+    if binding_id is None or not negotiated(getattr(session, "server", None)):
+        return session_relay.bind_session(session, result, binding_id)
+    methods = native_methods(session.controls.capabilities)
+    # Queued input and its companions need a worker that reports its queue modes. A receipt
+    # lookup serves whatever else was granted. Neither says anything about children.
+    running = session_relay.supports_running_input(session.state)
+    children = [name for name in REQUESTS if permitted(name, methods)]
+    if not running and not children:
+        return result
+    advertised = session.server.relay_ad
+    requests = [name for name in advertised["requests"]
+                if (name in children if name in REQUESTS else running or name == session_relay.LOOKUP_METHOD)]
+    notifications = [name for name in NOTIFICATIONS if permitted(name, methods)]
+    relay = session_relay.attach(session, binding_id)
+    relay.children = ChildBinding(relay, requests, notifications)
+    result.setdefault("_meta", {})[session_relay.META_KEY] = {
+        "bindingId": binding_id, "requests": requests, "notifications": notifications}
+    return result
+
+
+def short_name(value):
+    if not isinstance(value, str) or not value or len(value) > MAX_NAME:
+        raise ProtocolError(ERROR_MESSAGES[-32602])
+    return value
+
+
+class ChildBinding:
+    """What one open reply granted for one parent, and the state that ends with it."""
+
+    ACTIVITY = ACTIVITY
+
+    def __init__(self, relay, requests, notifications):
+        self.relay = relay
+        self.session = relay.session
+        self.requests = frozenset(requests)
+        self.notifications = frozenset(notifications)
+        self.announced = False  # The open reply that carries this binding is on stdout.
+        self.activity = ChildActivity(self)
+
+    # === lifetime ===
+
+    def announce(self):
+        """The open reply is queued: what follows it on stdout may name this binding."""
+        self.announced = True
+        self.session.open_reply.set()
+        self.activity.schedule()
+
+    def live(self):
+        session, server = self.session, self.session.server
+        return (self.announced and not server.closing and session.input_relay is self.relay
+                and server.sessions.get(session.id) is session
+                and session.studio_resources.retired_binding != self.relay.binding_id)
+
+    def changing(self):
+        """Whether the worker is being replaced or has ended: nothing is read or written then."""
+        session = self.session
+        return (bool(session.changing) or session._close_task is not None or session.rpc_closed
+                or session.proc is None or session.proc.returncode is not None)
+
+    def child_changed(self, child_id, child):
+        if self.sends(ACTIVITY):
+            self.activity.changed(self.session.child_hub.epoch, child_id, child)
+
+    def epoch_changed(self):
+        """Another hub answers now. A page of the old one names children it does not have."""
+        for page in tuple(self.relay.list_pages.values()):
+            if page.selector[0] == LIST and page.snapshot_id in self.relay.list_snapshots:
+                self.relay.drop_list_snapshot(page.snapshot_id)
+
+    def worker_ended(self):
+        self.epoch_changed()
+
+    def replaced(self, epoch):
+        """The binding has another worker. What the client holds of `epoch` ended with the old one."""
+        if epoch is not None and self.sends(ACTIVITY):
+            self.activity.void(epoch)
+
+    # === authority ===
+
+    def served(self, name):
+        """Whether the live worker still proves `name`. It proves nothing while it is being replaced."""
+        return permitted(name, native_methods(self.session.controls.capabilities))
+
+    def sends(self, name):
+        return name in self.notifications and self.served(name)
+
+    def admit(self, name):
+        """The refusal of a session that is changing, or None. Raises for what this binding may not do."""
+        if name not in self.requests:
+            raise scope_denied()
+        if self.changing():
+            return refusal("session-changing")
+        if not self.served(name):
+            raise scope_denied()
+        return None
+
+    # === frames ===
+
+    def notification(self, method, payload):
+        return {"jsonrpc": "2.0", "method": method, "params": {
+            "sessionId": self.session.id, "bindingId": self.relay.binding_id, "payload": payload}}
+
+    def fits_notification(self, method, payload):
+        return len(encode_frame(self.notification(method, payload))) - 1 <= MAX_RELAY_FRAME
+
+    async def notify(self, method, payload):
+        def require_live():
+            # stdout may have been full while this binding was retired.
+            if not self.live():
+                raise ProtocolError("Session relay binding is unavailable.", SCOPE_DENIED)
+
+        try:
+            await self.session.server.send(self.notification(method, payload), before_send=require_live)
+        except (ProtocolError, OSError):
+            pass  # A hint has no receipt. The next snapshot carries what it said.
+
+    async def read(self, method, params):
+        """One lock-free native read, or the refusal of a worker that went away under it."""
+        try:
+            return await self.session.intervene(method, params)
+        except BackendError:
+            raise
+        except ProtocolError:
+            if self.changing():
+                return refusal("session-changing")
+            raise
+
+    # === records ===
+
+    async def list(self, payload, *, response_id):
+        first = payload == {}
+        if not first:
+            payload = require_fields(payload, {"epoch", "page"})
+            epoch, token = short_name(payload["epoch"]), short_name(payload["page"])
+        if (refused := self.admit(LIST)) is not None:
+            return refused
+        if first:
+            return await self.first_page()
+        self.relay.purge_list_snapshots()
+        page = self.relay.list_pages.get(token)
+        if page is None or page.selector != (LIST, epoch):  # `epoch_changed` drops an older epoch's.
+            return refusal("stale-page")
+        if page.result is None:
+            page.result = self.cut_page(page)
+        return page.result
+
+    async def first_page(self):
+        try:
+            answer = await self.read("children/list", {})
+        except BackendError:
+            raise unreadable() from None
+        if answer.get("accepted") is False:
+            return answer
+        try:
+            snapshot = {"epoch": short_name(answer["epoch"]),
+                        "children": [self.row(row) for row in answer["children"]],
+                        "childApprovals": self.session.child_approvals, "notice": None}
+        except (KeyError, TypeError, ValueError, ProtocolError):
+            raise unreadable() from None
+        if self.changing() or snapshot["epoch"] != self.session.child_hub.epoch:
+            return refusal("session-changing")
+        self.relay.purge_list_snapshots()
+        return self.cut_page(ListPage(uuid.uuid4().hex, snapshot, (LIST, snapshot["epoch"]), MAX_PAGE_ROWS, 0))
+
+    def row(self, row):
+        """The seven S3 fields of a native row. One word outside the vocabulary voids the snapshot."""
+        if not valid_row(row):
+            raise ValueError("Invalid child row")
+        # Native hashes a long call id. The client knows the card by the id ACP sent.
+        parent = self.session.children.card_of(row["parentToolCallId"])
+        return {**{field: row[field] for field in ROW_FIELDS}, "parentToolCallId": parent}
+
+    def cut_page(self, page):
+        """The rows from `page.start` that fit one reply, and the token that continues their snapshot."""
+        rows = page.snapshot["children"]
+        end = min(page.start + min(page.limit, MAX_PAGE_ROWS), len(rows))
+        token = uuid.uuid4().hex
+        while True:
+            following = token if end < len(rows) else None
+            result = {**page.snapshot, "children": rows[page.start:end], "nextPage": following}
+            if fits_resource_reply(result):
+                break
+            end -= 1
+            if end <= page.start:
+                return refusal("result-too-large")
+        if following is not None:
+            relay = self.relay
+            if page.start == 0 and not relay.retain_list_snapshot(page.snapshot_id, page.snapshot, "children"):
+                return refusal("result-too-large")
+            relay.list_pages[following] = ListPage(page.snapshot_id, page.snapshot, page.selector, page.limit, end)
+        return result
+
+    async def events(self, payload, *, response_id):
+        payload = require_object(payload)
+        require_fields(payload, {"epoch", "childId"} | ({"afterSeq"} & payload.keys()))
+        epoch, child_id = short_name(payload["epoch"]), short_name(payload["childId"])
+        after = payload.get("afterSeq")
+        if "afterSeq" in payload and type(after) is not int:
+            raise ProtocolError(ERROR_MESSAGES[-32602])
+        if (refused := self.admit(EVENTS)) is not None:
+            return refused
+        hub = self.session.child_hub
+        if epoch != hub.epoch:
+            return refusal("stale-epoch")
+        child = hub.children.get(child_id)
+        if child is None:
+            raise scope_denied()
+        # No reply can have given out a cursor past the last frame read here.
+        if after is not None and (after < 0 or (child.streamed and after > child.seq)):
+            return refusal("invalid-cursor")
+        try:
+            answer = await self.read("children/events", {"id": child_id, **({} if after is None else {"afterSeq": after})})
+        except BackendError:
+            if epoch != hub.epoch:
+                return refusal("stale-epoch")
+            child = hub.children.get(child_id)
+            if child is None:
+                raise scope_denied() from None
+            if after is not None and after > child.seq:
+                return refusal("invalid-cursor")
+            raise unreadable() from None
+        if answer.get("accepted") is False:
+            return answer
+        if answer.get("epoch") != epoch:
+            return refusal("stale-epoch")
+        try:
+            return self.event_page(answer, epoch, child_id, after or 0, response_id)
+        except (KeyError, TypeError, ValueError):
+            raise unreadable() from None
+
+    @staticmethod
+    def event_page(answer, epoch, child_id, after, response_id):
+        """The leading whole records of native's answer that fit one reply."""
+        following, low, gap = sequence(answer["nextSeq"]), sequence(answer["lowSeq"]), answer["gap"]
+        if type(gap) is not bool:
+            raise ValueError("Invalid gap")
+        previous = low - 1 if gap else after
+        for record in answer["events"]:
+            data = record["data"]
+            if (data["epoch"], data["id"]) != (epoch, child_id) or not previous < sequence(data["seq"]) < following:
+                raise ValueError("Invalid child event")
+            previous = data["seq"]
+
+        def reply(events):
+            last = events[-1]["data"]["seq"] if events else following - 1
+            return {"epoch": epoch, "events": events, "nextSeq": following, "lowSeq": low, "gap": gap,
+                    "hasMore": last < following - 1}
+
+        def line(result):
+            return len(encode_frame({"jsonrpc": "2.0", "id": response_id, "result": result})) - 1
+
+        # Encoded records and their separators add up exactly. Only `false` is longer than `true`.
+        size, count = line({**reply([]), "hasMore": True}), 0
+        for index, record in enumerate(answer["events"][:MAX_PAGE_ROWS]):
+            size += len(encode_frame(record)) - 1 + (2 if index else 0)
+            if size + (record["data"]["seq"] == following - 1) > MAX_RELAY_FRAME:
+                break
+            count += 1
+        if answer["events"] and not count:
+            return refusal("result-too-large")
+        return reply(answer["events"][:count])
+
+
+# This finite table is both the S3 advertisement and its only dispatch.
+REQUESTS = {
+    LIST: ChildBinding.list,
+    EVENTS: ChildBinding.events,
+}
+NOTIFICATIONS = (ACTIVITY,)
+# The native methods each name needs, besides a parent that can be listed.
+NATIVE = {
+    LIST: {"children/list"},
+    EVENTS: {"children/events"},
+    ACTIVITY: {"children/events"},
+}

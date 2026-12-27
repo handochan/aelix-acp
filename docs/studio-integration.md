@@ -1053,6 +1053,52 @@ is narrower than the owner's Q-A (2026-11-18, "default로 돌며 물어봄 (권�
 which has every Ask session's child ask: keeping the questions to clients that
 declared client actions is the lead's call.
 
+### Studio S3: one parent's children over the session relay
+
+ACP #66 serves Studio's child view over `aelix/sessionRelay`. The frozen contract is
+[S3 delegated children](studio-93-s3-contract.md) with its
+[examples](../tests/fixtures/studio-93-s3-v1.json), and `tests/test_child_relay.py`
+replays ACP's side of them through the real server loop. The direct
+`_aelix/manage children/` actions above are unchanged.
+
+**Negotiation.** Offer `aelix/sessionRelay = {version:1, notifications:true}`. The
+handshake then lists the S3 names ACP implements, as an upper bound. The echo on
+`session/new`, `load` and `fork` carries this parent's own finite `requests` and
+`notifications` beside the nonce, from the live worker's `capabilities.methods`. An S3 name
+needs a parent that can be listed and its own native method, and a control-v1 reply
+with all seven of its keys. A host that offers `notifications:false` keeps the
+nonce-only echo. ACP checks the method again when it serves a request: one the worker
+lost answers `-33102` at once, one it gained waits for the next open.
+
+| Name after `_aelix/session/` | Payload | Result |
+|---|---|---|
+| `children/list` | `{}`, or `{epoch,page}` to continue | `{epoch,children,nextPage,childApprovals,notice}`. Rows carry `id`, `parentToolCallId`, `profile`, `state`, `end`, `seq` and `lowSeq` |
+| `children/events` | `{epoch,childId,afterSeq?}` | Native's retained records of that child from the cursor on, with `nextSeq`, `lowSeq`, `gap` and `hasMore` |
+| `children/activity` (notification) | | `{epoch,children:[{id,state,end,seq}]}`, or `{epoch,resync:true}` when the client should list again |
+
+A page holds whole rows or records within the 256 KiB line limit. The first list page
+fixes its snapshot for 60 seconds, in the binding's shared budget of eight snapshots and
+2 MiB. A refusal is a result, `{accepted:false,reason}`, with `stale-epoch`,
+`stale-page`, `invalid-cursor`, `result-too-large` or `session-changing`. A child of
+another parent, one native no longer keeps and one that never existed all answer
+`-33102`. Errors carry a code and a fixed message, never native's text.
+
+ACP answers from what the bound worker published. It follows native's epoch, keeps every
+live child and the latest 64 ended ones, and folds a list reply where it stands among
+the frames. Activity is sent at most ten times a second, each changed child once per
+frame. When ACP replaces the worker under a binding it keeps (a trust or delegation
+change, compaction recovery), it asks the client to list again. After `agents/enable false`
+the new worker has no children to list: no hint follows, and the next request gets `-33102`.
+
+**Approvals.** Declare `aelix/childApprovals:true` beside the relay offer. It enables
+native child approvals for this parent and nothing else: other native dialogs stay
+cancelled. ACP sends one `ui/enable` per relay worker, with both `enabled` and
+`childApprovals`, because native takes its approver back when a later call omits it.
+`children/list` reports what native confirmed. The question is the standard
+`session/request_permission` above. ACP asks it only for a live child of the current
+epoch, and holds one that arrives during an open until the open reply is on stdout.
+Replacing the binding withdraws it.
+
 ## Packaging and acceptance
 
 Keep app resources immutable and user state/auth outside the bundle. Provide
