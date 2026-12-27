@@ -430,6 +430,22 @@ class RecordTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(updates[:len(expected)], expected)
                 self.assertEqual(any(image_inputs.MARKER in shown for shown in updates), private)
 
+    async def test_an_older_page_says_where_a_running_image_is_stored(self):
+        """Its marker names the entry whose pixels `input/image-read` returns."""
+        async def native(command, *, method, params, _timeout=None):
+            stored = (("entry-1", None, user(block(images.png()))), ("entry-2", "entry-1", user(text("later"))))
+            return {"nativeSessionId": "native", "bindingId": "native-binding", "leafId": "entry-2", "totalMessages": 2,
+                    "nextCursor": None, "entries": [
+                        {"entryId": entry, "parentEntryId": parent, "sequence": sequence, "message": message}
+                        for sequence, (entry, parent, message) in enumerate(stored, 1)]}
+        self.server.client_capabilities = {"_meta": {transcript.META: transcript.PAGES}}
+        session = Session(self.server, "paged", self.server.args.state_dir)
+        session.controls.capabilities = {"version": 1, "methods": [transcript.METHOD]}
+        session.private_host, session.rpc = True, native
+        (update,) = (await self.server.older_history(session, {"beforeEntryId": "entry-2"}))["updates"]
+        shown = marker([None, update["content"]["text"]])
+        self.assertEqual((shown["entryId"], shown["sequence"]), ("entry-1", 1))
+
     async def test_a_native_refusal_asks_the_client_to_try_again(self):
         self.stored = {}
         self.session.rpc.side_effect = BackendError("settlementPending", "aelix_control")
