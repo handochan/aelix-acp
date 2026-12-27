@@ -98,7 +98,9 @@ Ask 세션의 위임 자식은 2026-11-18 오너 결정("default로 돌며 물�
 변경 전마다 묻습니다. `aelix/clientActions`를 선언한 클라이언트에 한해, native가 `children/list`를
 광고하면 어댑터가 `ui/enable {enabled: true, childApprovals: true}`를 보내고, 자식의 질문을
 `session/request_permission`으로 전달합니다. 선택지는 **Allow once / Allow for this agent / Reject**이고
-취소·클라이언트 오류·교체된 epoch의 요청은 모두 거부(`cancelled`)로 답합니다. 자식이 끝나거나 멈추거나
+취소·클라이언트 오류·교체된 epoch의 요청은 모두 거부(`cancelled`)로 답합니다. 자식이 물으려면 native
+실행 환경에 native `tui` extra의 패키지(`prompt_toolkit`, `rich`, `wcwidth`)가 모두 있어야 합니다. 하나라도
+없으면 질문이 오지 않고, 그 도구 호출은 실행되지 않으며, 자식은 `failed`로 끝납니다. 자식이 끝나거나 멈추거나
 native가 질문을 거두면(`withdrawn`·`denied`, 새 epoch) 어댑터는 native에 거부로 답하고 클라이언트에
 ACP `$/cancel_request`를 보냅니다. 이를 무시하는 클라이언트의 대화창은 열려 있지만 그 답은 효과가 없습니다.
 질문 하나는 native의 300초가 지나면 native가 스스로 끝냅니다. 그렇지 않은 클라이언트(`aelix/clientActions`

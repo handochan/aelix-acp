@@ -1125,6 +1125,12 @@ at once, "즉시 대화창 (권장)"):
             {"optionId":"reject-once","name":"Reject","kind":"reject_once"}]}
 ```
 
+**Required packages.** Native's environment must contain the packages of native's
+`tui` extra: `prompt_toolkit`, `rich` and `wcwidth`. v0.1.1 loads its terminal
+dialog on the way to a child's question. In a bundle that lacks one of them no
+question arrives. The call does not run, and the child ends as `failed`.
+`tests/test_native_child_relay.py` checks this.
+
 For a nesting client (as above), `toolCallId` is the same id as the nested call
 and `title` is that card's own title, the tool's name, so the request does not
 rename the card. `parentToolCallId` is sent only to a nesting client
@@ -1268,7 +1274,8 @@ with the pair does not get both.
 native child approvals for this parent and nothing else: other native dialogs stay
 cancelled. ACP sends one `ui/enable` per relay worker, with both `enabled` and
 `childApprovals`, because native takes its approver back when a later call omits it.
-`children/list` reports what native confirmed. The question is the standard
+`children/list` reports what native confirmed, not whether the
+[required packages](#child-approvals) are there. The question is the standard
 `session/request_permission` above. ACP asks it only for a live child of the current
 epoch, and holds one that arrives during an open until the open reply is on stdout.
 Replacing the binding withdraws it.

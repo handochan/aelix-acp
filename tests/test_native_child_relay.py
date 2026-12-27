@@ -2,6 +2,8 @@
 import asyncio
 import itertools
 import json
+import os
+from pathlib import Path
 import unittest
 
 import test_native_children as native
@@ -32,6 +34,14 @@ def setup(api):
         kept.append(asyncio.get_running_loop().create_task(reload_later(ctx)))
     api.register_command("again", description="Reload", handler=again)
     api.register_command("later", description="Reload after the command was answered", handler=later)
+'''
+
+# Every Python of a worker loads this, a delegated agent too. It hides the packages that only
+# native's `tui` extra installs, so the worker is one with native's core packages alone.
+CORE_ONLY = '''from importlib.machinery import PathFinder
+find_spec = PathFinder.find_spec
+PathFinder.find_spec = staticmethod(
+    lambda name, *rest: None if name in ("prompt_toolkit", "rich", "wcwidth") else find_spec(name, *rest))
 '''
 
 
@@ -176,6 +186,29 @@ class NativeChildRelayTests(native.NativeChildrenTests):
         self.assertEqual(ahead, {"accepted": False, "reason": "invalid-cursor"})
         self.assertEqual((await self.error_of(self.relay("children/events", {"epoch": epoch, "childId": "sub-000000000000"}
                                                          )))["code"], -33102)
+
+    async def test_a_child_can_only_ask_with_the_packages_of_natives_tui_extra(self):
+        """REQUIRED IN A BUNDLE: `prompt_toolkit`, `rich` and `wcwidth`. Without them no child can ask.
+
+        v0.1.1 loads its terminal dialog on the way to a child's question. CI installs the extra, so
+        the other tests have the packages. If the child does ask here one day, native needs them no
+        longer: remove the requirement from docs/studio-integration.md and README.md too.
+        """
+        packages = self.root / "core-only"
+        packages.mkdir()
+        (packages / "sitecustomize.py").write_text(CORE_ONLY, encoding="utf-8")
+        source = Path(__file__).resolve().parents[1] / "src"
+        self.tasks = ("CHILD_WRITE child.txt",)
+        await self.open_bound(extra_env={"PYTHONPATH": os.pathsep.join((str(packages), str(source)))})
+        self.hold_child_questions()
+        await self.prompt("SPAWN_EACH")
+        epoch, (child,) = await self.rows()
+        self.assertEqual(await self.ended(child), "failed")
+        events, _ = await self.every_event(epoch, child)
+        self.assertIn("No module named 'prompt_toolkit'", events[-1]["data"]["reason"])
+        # The refusal is safe: the call that needed an answer did not run.
+        self.assertFalse(self.question.done())
+        self.assertFalse((self.root / "child.txt").exists())
 
     async def test_a_write_reaches_the_chosen_child_of_its_own_parent_alone(self):
         await self.open_bound("yolo")
