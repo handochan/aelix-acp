@@ -1,6 +1,7 @@
 """ACP's side of the Studio S3 contract, replayed through the real server loop (ACP #66)."""
 import asyncio
 import contextlib
+import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -8,7 +9,8 @@ from unittest.mock import patch
 from aelix_acp.runtime import child_activity, child_hub, child_relay, session_relay
 from aelix_acp.runtime.store import save_preferences, write_store
 from aelix_acp.wire.transport import encode_frame
-from child_replay import CASES, EPOCH, OTHER_EPOCH, PREFIX, RELAY, SUB_A, SUB_B, ReplayCase, native_row
+from child_replay import (CASES, EPOCH, OFFER, OTHER_EPOCH, PREFIX, RELAY, SUB_A, SUB_B, ReplayCase, control,
+                          native_row)
 
 LIST, EVENTS = PREFIX + "children/list", PREFIX + "children/events"
 
@@ -41,6 +43,22 @@ class NegotiationTests(ReplayCase):
                                  {"bindingId": "b-21"} if name == "h1-request-only" else None)
                 self.assertEqual(await self.ask(rig, LIST, {}), -32601)
                 self.assertEqual(rig.controls("children/list"), [])
+
+    async def test_the_approval_opt_in_needs_a_host_that_takes_notifications(self):
+        for notifications in (False, True):
+            offer = json.loads(json.dumps(OFFER))
+            offer["clientCapabilities"]["_meta"][RELAY]["notifications"] = notifications
+            rig = await self.opened(offer=offer)
+            self.assertEqual([params["childApprovals"] for params in rig.controls("ui/enable")], [notifications])
+
+    async def test_a_new_worker_without_an_approver_has_no_approvals(self):
+        rig = await self.opened(SUB_A)
+        self.assertTrue(rig.session().child_approvals)
+        rig.capabilities = {**rig.capabilities, "methods": [
+            method for method in rig.capabilities["methods"] if method != "ui/enable"]}
+        await rig.session().restart(agents_enabled=True)
+        async with self.answering(rig, "children/list", {"epoch": OTHER_EPOCH, "children": []}):
+            self.assertIs((await self.ask(rig, LIST, {}))["childApprovals"], False)
 
     async def test_a_binding_carries_children_without_queue_modes(self):
         rig = await self.rig()
@@ -279,6 +297,24 @@ class RefusalTests(ReplayCase):
         await rig.replay("evicted-tombstone")
         self.assertEqual(await self.ask(rig, EVENTS, {"epoch": EPOCH, "childId": "never"}), -33102)
         self.assertEqual(rig.controls("children/events"), [])
+
+    async def test_a_list_reply_that_is_overtaken_is_not_shown(self):
+        """Native named another epoch, or its worker is being replaced, before the reply was used."""
+        def other_epoch(rig):
+            rig.workers[0].child("sub-n", epoch=OTHER_EPOCH)
+
+        def replacing(rig):
+            rig.session().changing += 1
+        for overtake in (other_epoch, replacing):
+            with self.subTest(overtake=overtake.__name__):
+                rig = await self.opened(SUB_A)
+                listing = asyncio.create_task(self.ask(rig, LIST, {}))
+                await rig.until(lambda: rig.controls("children/list"), "the read")
+                line = next(message for _, message in reversed(rig.log) if control(message) == "children/list")
+                rig.workers[0].reply(line, {"epoch": EPOCH, "children": [native_row("sub-a")]})
+                overtake(rig)
+                self.assertEqual(await listing, {"accepted": False, "reason": "session-changing"})
+                rig.session().changing = 0
 
     async def test_a_late_frame_of_an_older_epoch_is_no_child_of_this_one(self):
         rig = await self.opened(SUB_A)
@@ -546,13 +582,49 @@ class ActivityTests(ReplayCase):
         # A worker that is replaced under the binding ends its children first.
         rig = await self.opened(SUB_A, SUB_B)
         before = len(rig.relayed("children/activity"))
+        spawn = rig.spawn
         with self.window() as closed:
+            async def spawned(*argv, **options):
+                closed.set()  # The interval is over while there is no worker.
+                await rig.settle_quietly()
+                return await spawn(*argv, **options)
             rig.workers[0].child("sub-a", seq=9, state="stopped", end="stopped")
-            await rig.session().restart(agents_enabled=True)
-            closed.set()
+            with patch("asyncio.create_subprocess_exec", spawned):
+                await rig.session().restart(agents_enabled=True)
             await rig.until(lambda: len(rig.relayed("children/activity")) == before + 2, "the end and the hint")
         self.assertEqual(rig.relayed("children/activity")[before:], [
             {"epoch": EPOCH, "children": [ended("sub-a")]}, {"epoch": EPOCH, "resync": True}])
+
+    async def test_the_client_lists_again_also_when_the_worker_was_gone_before_its_replacement(self):
+        hint = {"epoch": EPOCH, "resync": True}
+        # A compaction that passed its deadline closed the worker. The next prompt starts another.
+        rig = await self.opened(SUB_A)
+        answer, prompt = rig.answer, {"sessionId": rig.names["s-42"], "prompt": [{"type": "text", "text": "/compact"}]}
+        rig.answer = lambda worker, message: None if message["type"] == "compact" else answer(worker, message)
+        rig.server.args.command_timeout = 0.05
+        self.assertIn("error", await rig.request("session/prompt", prompt))
+        self.assertNotIn(hint, rig.relayed("children/activity"))
+        prompt["prompt"][0]["text"] = "go on"
+        turn = asyncio.create_task(rig.request("session/prompt", prompt))
+        await rig.until(lambda: len(rig.workers) == 2 and rig.workers[1].streaming, "the prompt at the new worker")
+        rig.workers[1].streaming = False
+        self.assertEqual((await turn)["result"]["stopReason"], "end_turn")
+        await rig.until(lambda: hint in rig.relayed("children/activity"), "the hint after a compaction")
+
+        # A replacement failed, and the recovery after it did not (`apply_extension_override`).
+        rig = await self.opened(SUB_A)
+        session, spawn, failures = rig.session(), rig.spawn, [OSError("/fixture/private")]
+
+        async def spawned(*argv, **options):
+            if failures:
+                raise failures.pop()
+            return await spawn(*argv, **options)
+        with patch("asyncio.create_subprocess_exec", spawned):
+            with self.assertRaises(OSError):
+                await session.restart(preserve_history=True)
+            self.assertNotIn(hint, rig.relayed("children/activity"))
+            await session.restart(preserve_history=True)
+        await rig.until(lambda: hint in rig.relayed("children/activity"), "the hint after a recovery")
 
     async def test_a_batch_that_cannot_fit_asks_for_a_snapshot(self):
         rig = await self.opened(SUB_A)
@@ -734,8 +806,13 @@ class ApprovalTests(ReplayCase):
                                                        "_meta": {RELAY: {"bindingId": "b-22"}}})
             self.assertIn("error", reply)
             await rig.until(lambda: self.answers(rig), "the denial")
-        self.assertEqual(self.answers(rig)[0]["cancelled"], True)
-        self.assertTrue([m for _, m in rig.log if m.get("method") == "$/cancel_request"])
+            self.assertTrue([m for _, m in rig.log if m.get("method") == "$/cancel_request"])
+            # Nor may the child ask a new one under it.
+            asked, question = len(self.questions(rig)), CASES["allow-once"]["frames"][0]["wire"]
+            rig.workers[0].say({**question, "id": "q-late", "tool": {**question["tool"], "callId": "t10"}})
+            await rig.until(lambda: len(self.answers(rig)) == 2, "the second denial")
+        self.assertEqual([answer.get("cancelled") for answer in self.answers(rig)], [True, True])
+        self.assertEqual(len(self.questions(rig)), asked)
 
     async def test_a_childs_paths_reach_only_its_question(self):
         rig = await self.opened({**SUB_B, "parent": "call-1", "seq": 4})

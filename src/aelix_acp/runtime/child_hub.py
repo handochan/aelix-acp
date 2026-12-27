@@ -75,11 +75,14 @@ class ChildHub:
 
     def __init__(self):
         self.epoch = None
+        self.last = None  # The latest epoch native named, also after its worker ended.
         self.children: OrderedDict[str, Child] = OrderedDict()
         self.ended: OrderedDict[str, None] = OrderedDict()
 
     def follow(self, epoch):
         """Native's epoch is `epoch` (None: its worker ended). Another epoch's children are gone."""
+        if epoch is not None:
+            self.last = epoch
         if epoch != self.epoch:
             self.epoch = epoch
             self.children.clear()

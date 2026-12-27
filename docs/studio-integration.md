@@ -969,7 +969,8 @@ ACP answers from what the bound worker published. It follows native's epoch, kee
 live child and the latest 64 ended ones, and folds a list reply where it stands among
 the frames. Activity is sent at most ten times a second, each changed child once per
 frame. When ACP replaces the worker under a binding it keeps (a trust or delegation
-change, compaction recovery), it asks the client to list again.
+change, compaction recovery), it asks the client to list again. After `agents/enable false`
+the new worker has no children to list: no hint follows, and the next request gets `-33102`.
 
 **Approvals.** Declare `aelix/childApprovals:true` beside the relay offer. It enables
 native child approvals for this parent and nothing else: other native dialogs stay
