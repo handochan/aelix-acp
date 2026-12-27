@@ -16,9 +16,10 @@ RULES = "[Assistant Rules]\nAnswer in Korean — 간결하게.\n[/Assistant Rule
 # Native reads each prompt file once, at startup.
 RECORD_PROMPTS = '''import json, sys
 from pathlib import Path
-files = [sys.argv[index + 1] for index, name in enumerate(sys.argv) if name == "--append-system-prompt-file"]
+files = [Path(sys.argv[index + 1]) for index, name in enumerate(sys.argv) if name == "--append-system-prompt-file"]
 with open("native.prompts", "a", encoding="utf-8") as log:
-    log.write(json.dumps([[name, Path(name).read_bytes().decode("utf-8")] for name in files]) + "\\n")
+    log.write(json.dumps([[str(file), file.read_bytes().decode("utf-8"), file.stat().st_mode & 0o777]
+                          for file in files]) + "\\n")
 '''
 
 
@@ -59,7 +60,7 @@ class SessionInstructionsTests(unittest.IsolatedAsyncioTestCase):
         return await self.server.dispatch(method, {"cwd": str(self.root), "mcpServers": [], **params})
 
     def started(self):
-        """The prompt files of each worker started so far, as [path, text] pairs."""
+        """The prompt files of each worker started so far, as [path, text, mode]."""
         log = self.root / "native.prompts"
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
 
@@ -73,17 +74,19 @@ class SessionInstructionsTests(unittest.IsolatedAsyncioTestCase):
         file = Path(instructions[0])
         self.assertEqual(file.parent, Path(session.socket_dir))
         if os.name == "posix":
-            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(instructions[2], 0o600)
+        # The worker has read the file. An adapter that is killed later leaves no copy.
+        self.assertFalse(file.exists())
 
         # A worker the adapter replaces by itself keeps them.
         await session.restart(trust_project=True)
-        self.assertEqual([text for _, text in self.started()[1]], [profile[1], RULES])
-        self.assertFalse(file.exists())
+        self.assertEqual([text for _, text, _ in self.started()[1]], [profile[1], RULES])
+        self.assertFalse(Path(self.started()[1][1][0]).exists())
 
         # The client sends them again when it opens the saved session, so an edit applies there.
         await self.open_server()
         await self.open("session/load", sessionId=session_id, **offer(RULES + "\nedited"))
-        self.assertEqual([text for _, text in self.started()[2]], [profile[1], RULES + "\nedited"])
+        self.assertEqual([text for _, text, _ in self.started()[2]], [profile[1], RULES + "\nedited"])
         await self.close_server()
         for stored in (self.root / "state").iterdir():
             if stored.is_file():
