@@ -77,6 +77,21 @@ def pause(name):
 )
 
 
+# The adapter, with a worker shutdown that reports a failure once the worker is gone.
+FAILING_CLOSE = """
+from aelix_acp.server import main
+from aelix_acp.session import Session
+
+close = Session.close
+async def fail(session):
+    await close(session)
+    raise RuntimeError("fixture")
+
+Session.close = fail
+main()
+"""
+
+
 class RequestedTests(unittest.TestCase):
     def test_vectors(self):
         self.assertEqual(requested(VECTORS["sessionNewMeta"]), VECTORS["sessionNewMeta"][META]["profile"])
@@ -126,11 +141,11 @@ class SessionProfileTests(unittest.IsolatedAsyncioTestCase):
         (self.root / "worker.py").write_text(WORKER, encoding="utf-8")
         self.client = await self.connect()
 
-    async def connect(self):
+    async def connect(self, **adapter):
         capabilities = initialize_offer()["clientCapabilities"]
         capabilities["_meta"]["aelix/manualApproval"] = {"version": 1}
         client = await AcpClient.start(self.root, sys.executable, prefix=[str(self.root / "worker.py")],
-                                       capabilities=capabilities)
+                                       capabilities=capabilities, **adapter)
         self.addAsyncCleanup(client.close)
         return client
 
@@ -277,6 +292,11 @@ class SessionProfileTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_runtime_without_profiles_is_refused(self):
         self.flag("no-agents")
         await self.assert_refused(REFUSALS["runtimeCannotApply"])
+
+    async def test_the_refusal_and_the_cleanup_survive_a_failed_worker_shutdown(self):
+        self.client = await self.connect(entry=("-c", FAILING_CLOSE))
+        self.user.unlink()
+        await self.assert_refused(REFUSALS["nameGone"])
 
     async def test_a_malformed_value_is_refused_before_a_worker_starts(self):
         for vector in VECTORS["malformed"]:

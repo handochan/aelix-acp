@@ -2161,13 +2161,15 @@ class Session:
                 self.state = await self.rpc("get_state", _timeout=DISCARD_STATE_SECONDS)
         filename = self.state.get("sessionFile")
         lease, self.lease = self.lease, None  # Held until the record is gone.
+        steps = [(self.close,), (write_store, self.server.args.state_dir, delete_session, self.id)]
+        if isinstance(filename, str):
+            steps.append((asyncio.to_thread, session_profile.discard_native_file, filename))
         try:
-            await self.close()
-            await write_store(self.server.args.state_dir, delete_session, self.id)
-            if isinstance(filename, str):
-                await asyncio.to_thread(session_profile.discard_native_file, filename)
-        except (ProtocolError, OSError, ValueError) as error:
-            write_diagnostic(f"[aelix-acp] Could not remove a discarded session: {type(error).__name__}")
+            for step, *arguments in steps:
+                try:
+                    await step(*arguments)
+                except Exception as failure:  # The other steps still run, and the client still gets its refusal.
+                    write_diagnostic(f"[aelix-acp] Could not remove a discarded session: {type(failure).__name__}")
         finally:
             if lease is not None:
                 lease.close()
