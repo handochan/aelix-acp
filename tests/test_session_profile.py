@@ -12,6 +12,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from aelix_acp.runtime.leases import acquire_file
+from aelix_acp.runtime.profile_refs import profile_ref
 from aelix_acp.runtime.session_profile import META, discard_native_file, requested
 from aelix_acp.wire.errors import ProtocolError
 from support import AcpClient, process_alive
@@ -101,6 +102,12 @@ class RequestedTests(unittest.TestCase):
             with self.subTest(vector["why"]), self.assertRaises(ProtocolError) as refused:
                 requested({META: vector["value"]})
             self.assertEqual(refused.exception.code, REFUSALS["malformed"]["code"])
+
+    def test_the_bundled_profile_vector(self):
+        """Studio computes the same revision for the profiles it offers."""
+        bundled = VECTORS["bundledProfile"]
+        ref = bundled["ref"]
+        self.assertEqual(profile_ref(ref["name"], ref["scope"], bundled["source"], bundled["rawUtf8"].encode()), ref)
 
 
 class DiscardNativeFileTests(unittest.TestCase):

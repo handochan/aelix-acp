@@ -15,6 +15,15 @@
       }
     }
   },
+  "bundledProfile": {
+    "source": "bundled:agents/quiet.md",
+    "rawUtf8": "---\nname: quiet\ndescription: Review only\ntools: []\n---\nReview only.\n",
+    "ref": {
+      "name": "quiet",
+      "scope": "bundled",
+      "revision": "sha256:b75ff60e9e883ea89fd2772056a660a281d981a60db7dd7fe8c987a58c88bb52"
+    }
+  },
   "refusals": {
     "nameGone": {
       "code": -32004,

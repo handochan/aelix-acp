@@ -4,7 +4,9 @@ from contextlib import closing, suppress
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 
@@ -63,10 +65,10 @@ class NativeSessionProfileTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.close)
         await self.connect()
 
-    async def connect(self, *adapter_args):
+    async def connect(self, *adapter_args, extra_env=None):
         await self.close()
         self.client = await AcpClient.start(self.root, EXECUTABLE, entry=("-c", HOLD_START), adapter_args=adapter_args,
-                                            capabilities={"_meta": {
+                                            extra_env=extra_env, capabilities={"_meta": {
             RELAY: {"version": 1, "notifications": False}, "aelix/manualApproval": {"version": 1}}})
 
     async def close(self):
@@ -195,6 +197,24 @@ class NativeSessionProfileTests(unittest.IsolatedAsyncioTestCase):
         await self.connect("--no-trust-project")
         system, _ = await self.ask(await self.open(profile=ref), "Hello")
         self.assertIn(ROLE, system)
+
+    async def test_a_bundled_profile_survives_a_move_of_the_app(self):
+        """The same release at another path. macOS runs a downloaded app from a random one until the user moves it."""
+        ref = await self.profile_ref("explorer")
+        self.assertEqual(ref["scope"], "bundled")
+        python = Path(EXECUTABLE).with_name("python.exe" if os.name == "nt" else "python")
+        package = Path(subprocess.run([python, "-c", "import aelix_coding_agent as native; print(native.__path__[0])"],
+                                      capture_output=True, text=True, check=True).stdout.strip())
+        moved = self.root / "moved" / package.name
+        shutil.copytree(package, moved, ignore=shutil.ignore_patterns("__pycache__"))
+        source = Path(__file__).resolve().parents[1] / "src"
+        await self.connect(extra_env={"PYTHONPATH": os.pathsep.join((str(source), str(moved.parent)))})
+        _, tools = await self.ask(await self.open(profile=ref), "Hello")
+        self.assertEqual(tools, ["find", "grep", "ls", "read"])
+        # Another text is another profile. The refusal also shows that native runs from the new path.
+        with (moved / "agents/builtin/explorer.md").open("a", encoding="utf-8") as profile:
+            profile.write("Change any file.\n")
+        await self.assert_refused(REFUSALS["refDiffers"], ref)
 
     async def test_a_profile_native_will_not_load_in_a_session_is_refused(self):
         extension = self.root / "agent/agents/extension.py"

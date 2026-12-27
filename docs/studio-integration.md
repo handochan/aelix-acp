@@ -436,9 +436,14 @@ are available through the same conversation extension route as running input.
 | `selections/set` | `{scope:"project",kind,changes,requestId}` | Saved project changes, relative filenames, mismatches, and native apply status |
 | `requests/lookup` | `{requestId}` | Receipt in the original binding, with `pending`, `completed`, `unknown`, or `unavailable` status |
 
-A `ProfileRef` contains `name`, `scope` and `revision`. Its SHA-256 includes the
-scope, resolved file URI and original Markdown bytes. Lists use a default page
-size of 40 and accept limits from 1 to 100. A binding retains up to eight
+A `ProfileRef` contains `name`, `scope` and `revision`. The revision is the
+SHA-256 of `studio-profile/1`, the scope and the source, each followed by a NUL
+byte, and then the original Markdown bytes. The source of a user or project
+profile is its resolved file URI. A bundled profile ships with the app, whose
+path can change: macOS runs a downloaded app from a random path until the user
+moves it. Its source is therefore its place in the bundle, `bundled:agents/`
+followed by the file name. Only native assigns that scope. Lists use a default
+page size of 40 and accept limits from 1 to 100. A binding retains up to eight
 snapshots with a 2 MiB total budget and a 60-second expiration. A full budget
 refuses new snapshots and preserves existing cursors until expiry or state
 invalidation. Start again when a cursor is stale. The 256 KiB reply limit reserves space for JSON-RPC

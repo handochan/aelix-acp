@@ -308,7 +308,10 @@ def file_identity(native, *, max_bytes=None):
             raise ValueError("Invalid profile file")
         if max_bytes is not None and before.st_size > max_bytes:
             raise DisplayTooLarge()
-        ref = profile_ref(name, scope, resolved.as_uri(), file_chunks(stream, max_bytes))
+        # A bundled profile moves with the app: into another folder, or to the random path from which macOS
+        # runs a downloaded app. Its place in the bundle identifies it. Only native gives a file this scope.
+        source_uri = source if scope == "bundled" else resolved.as_uri()
+        ref = profile_ref(name, scope, source_uri, file_chunks(stream, max_bytes))
         after = os.fstat(stream.fileno())
     stamp = file_stamp(after)
     if file_stamp(before) != stamp or path.resolve(strict=True) != resolved:
