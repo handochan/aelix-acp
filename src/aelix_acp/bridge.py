@@ -71,8 +71,29 @@ def compatible_fork_peer(marker):
     return False
 
 
-async def fork_native_head(source, cwd):
-    """Freeze a source read and let the pinned native repository publish its HEAD."""
+def cut_after(path, entry_id):
+    """The last entry a fork at the message `entry_id` copies, or None if it is not on `path`.
+
+    The cut is right before the next entry that tells the model something new:
+    a message, a job notice (`custom_message`) or the summary of another branch.
+    A compaction or a model change recorded in between stays, and tool results
+    stay with their calls.
+    """
+    cut = None
+    for entry in path:
+        if cut is None:
+            if entry.type == "message" and entry.id == entry_id:
+                cut = entry.id
+        elif (entry.type in ("custom_message", "branch_summary")
+              or entry.type == "message" and entry.message.role != "toolResult"):
+            break
+        else:
+            cut = entry.id
+    return cut
+
+
+async def fork_native(source, cwd):
+    """Freeze a source read and let the pinned native repository publish its HEAD or an earlier cut."""
     from aelix_agent_core.session.context import build_session_context
     from aelix_agent_core.session.fs import LocalFileSystem
     from aelix_agent_core.session.jsonl_repo import JsonlSessionRepo
@@ -105,7 +126,8 @@ async def fork_native_head(source, cwd):
             return {"error": "changed"}
         if not acquired and not compatible_fork_peer(peer):
             return {"error": "peer_locked"}
-        if hashlib.sha256(raw_snapshot).hexdigest() != source["expectedSha256"]:
+        point = source.get("point")
+        if point is None and hashlib.sha256(raw_snapshot).hexdigest() != source["expectedSha256"]:
             return {"error": "head_changed"}
         snapshot = raw_snapshot.decode("utf-8")
         del raw_snapshot
@@ -135,7 +157,15 @@ async def fork_native_head(source, cwd):
         repo = JsonlSessionRepo(fs=fs)
         metadata = await load_jsonl_session_metadata(fs, str(path))
         parent = await repo.open(metadata)
-        entries = await get_entries_to_fork(parent.get_storage(), fork_at_leaf(await parent.get_leaf_id()), "at")
+        storage, leaf = parent.get_storage(), await parent.get_leaf_id()
+        cut = fork_at_leaf(leaf)
+        if point is not None:
+            # Entry ancestry never changes. Only its place on the current branch can.
+            cut = (cut_after(await storage.get_path_to_root(leaf), point["entryId"])
+                   if metadata.id == point["nativeSessionId"] else None)
+            if cut is None:
+                return {"error": "point_unavailable"}
+        entries = await get_entries_to_fork(storage, cut, "at")
     finally:
         lock.release()
 
@@ -242,8 +272,8 @@ def setup(aelix):
             if invoked or not hmac.compare_digest(args.encode(), nonce.encode()):
                 raise ValueError("The fork command requires its startup authorization")
             invoked = True
-            return json.dumps(await fork_native_head(source, str(Path.cwd())))
+            return json.dumps(await fork_native(source, str(Path.cwd())))
 
-        aelix.register_command("aelix-acp-fork-head", description="Prepare native HEAD for the ACP child", handler=fork_head)
+        aelix.register_command("aelix-acp-fork-head", description="Prepare a native fork for the ACP child", handler=fork_head)
     Path(ready_file).write_text(nonce)
     os.chmod(ready_file, 0o600)

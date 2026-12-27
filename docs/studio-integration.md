@@ -350,6 +350,33 @@ about 117 MB, the acceptance case of
 [aelix-studio #8](https://github.com/handochan/aelix-studio/issues/8).
 [Product validation](product-validation.md#long-sessions) has the measurements.
 
+## Session instructions (Studio #182)
+
+A client can give the model context of its own, such as an assistant's rules or
+a skills index, without putting it in the user's first message. When
+`agentCapabilities._meta["aelix/sessionInstructions"]` is `{version:1}`, send the
+text with `session/new`, `session/load` and `session/fork`:
+
+```json
+{"_meta":{"aelix/sessionInstructions":{"version":1,"text":"[Assistant Rules]\n...\n[/Assistant Rules]"}}}
+```
+
+ACP passes `text` to native as one more `--append-system-prompt-file`, after the
+adapter profile. The model receives it in the system prompt of every turn,
+including after a profile change, a reload, a fork or a compaction
+(`tests/test_native_session_instructions.py`).
+
+Native does not write appended prompts to the session file, so the stored first
+message, the CLI's `/resume` title and transcript replay hold only what the user
+sent. ACP does not store the text either: it keeps it in memory for workers that
+it restarts on the same connection, and deletes the prompt file once the worker
+has read it. Send the text with every new, load and fork. A load without it opens
+the session without it, as the terminal CLI does.
+
+`text` is at most 1 MiB of UTF-8, native's limit for a prompt file. A malformed
+value returns `-32602` before a worker starts, and blank text is ignored. Without
+the advertisement, a client has only the user message to carry such context.
+
 ## HEAD fork
 
 The ACP `session/fork` capability takes the registered parent ID, the same
@@ -384,6 +411,43 @@ finish, another fork of that parent returns `-32006` with `kind:
 "fork_cleanup_pending"`. The reservation covers ACP binding. The fixed host
 does not send an operation ID to recover an already successful ACP fork whose
 response the host lost before recording the new child ID.
+
+### Fork at an earlier entry
+
+`sessionCapabilities.fork._meta["aelix/forkPoint"] = 1` advertises forks at any
+message of the current branch. Send one durable reference in place of
+`aelix/expectedHead`. A request with both is `-32602`.
+
+```json
+{"sessionId":"acp-parent","cwd":"/work","mcpServers":[],
+ "_meta":{"aelix/forkPoint":{"nativeSessionId":"native-123","entryId":"4ad1b348"}}}
+```
+
+```json
+{"sessionId":"acp-parent","cwd":"/work","mcpServers":[],"_meta":{"aelix/forkPoint":{"turn":"turn_8f2c"}}}
+```
+
+`nativeSessionId` and `entryId` are the transcript coordinates of a replayed or
+settled message. `turn` is the value the host sent as `aelix/forkHead`. ACP
+records the last stored native message of each such turn, including a cancelled
+or failed one. A turn that stored no message, such as `/compact`, has no point.
+Two kinds of message have no turn reference and need the entry form: the reply
+of a notice turn, which runs through `children/notices`, and every message a
+child inherited. An inherited message keeps its `entryId`. Send it with the
+child's own `nativeSessionId`.
+
+The child holds the parent's path up to the next entry that tells the model
+something new: a message, a background job's notice, or the summary of another
+branch. The copy therefore never knows more than the chosen message did. A
+compaction or model change recorded in between stays, and tool results stay with
+their calls. A cut at the last message is the same as a HEAD fork unless such a
+notice or summary follows it. An entry's ancestry never changes, so
+the parent can advance in Studio or in the CLI without invalidating the
+reference, and no digest is compared. The writer rules above still apply. If the
+entry is unknown, belongs to another native session, or left the current branch,
+the request fails before a child is written with `-33003` and `kind:
+"fork_point_unavailable"`. The child starts without the parent's context
+measurement, which describes a later point.
 
 ## Closing the native writer
 
