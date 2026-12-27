@@ -21,6 +21,8 @@ def chunk(text):
 
 class LiveHistoryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # Tests compare stderr exactly. Asyncio's warning about a slow step must not land there.
+        asyncio.get_running_loop().slow_callback_duration = float("inf")
         directory = self.enterContext(TemporaryDirectory())
         self.server = Server(SimpleNamespace(state_dir=directory, profile="coding"))
         self.addCleanup(self.server.db.close)

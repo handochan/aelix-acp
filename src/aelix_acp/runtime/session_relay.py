@@ -11,7 +11,7 @@ import time
 import uuid
 
 from .. import image_policy
-from . import host_bytes, profile_reselection, studio_selections
+from . import host_bytes, image_inputs, profile_reselection, studio_selections
 from .leases import acquire as acquire_lease
 from .profile_refs import valid_name, valid_ref
 from .resource_identifiers import ResourceIdentifiers, public_name
@@ -62,13 +62,19 @@ def supports_running_input(state):
             and state.get("followUpMode", state.get("follow_up_mode")) in ("all", "one-at-a-time"))
 
 
+def attach(session, binding_id):
+    """Give `session` a fresh relay for `binding_id` and retire what its previous one held."""
+    if session.input_relay is not None:
+        session.studio_resources.retire_approval()
+        session.input_relay.invalidate_list_pages()
+        session.input_relay.invalidate_images()
+    session.input_relay = SessionRelay(session, binding_id)
+    return session.input_relay
+
+
 def bind_session(session, result, binding_id):
     if binding_id is not None and supports_running_input(session.state):
-        if session.input_relay is not None:
-            session.studio_resources.retire_approval()
-            session.input_relay.invalidate_list_pages()
-            session.input_relay.invalidate_images()
-        session.input_relay = SessionRelay(session, binding_id)
+        attach(session, binding_id)
         result.setdefault("_meta", {})[META_KEY] = {"bindingId": binding_id}
     return result
 
@@ -159,6 +165,7 @@ class SessionRelay:
     def __init__(self, session, binding_id, *, clock=time.monotonic):
         self.session = session
         self.binding_id = binding_id
+        self.children = None  # What this binding may do with delegated children (child_relay.py).
         # Live manual operations can start once this binding echo is queued.
         self.manual_ready = False
         self.identifiers = ResourceIdentifiers()
@@ -235,7 +242,8 @@ class SessionRelay:
                       "count": min(budget["count"], image_policy.MAX_SUBMISSION_COUNT),
                       "nativeLineBytes": image_policy.MAX_NATIVE_LINE} if budget and turn_id else None)
         result = {"status": "unavailable", "model": name, "available": reason is None, "reason": reason,
-                  "turnId": turn_id, "budget": budget, "remaining": remaining}
+                  "turnId": turn_id, "budget": budget, "remaining": remaining,
+                  "receipts": session.image_inputs.listed()}
         epoch = session.image_epoch
         if policy and epoch and not session.cancelled and not session.changing and not session.rpc_closed:
             path = Path(session.socket_dir) / "image-state.json"
@@ -248,6 +256,22 @@ class SessionRelay:
             except (OSError, ValueError):
                 pass
         return result
+
+    async def image_dismiss(self, payload):
+        require_fields(payload, {"requestIds"})
+        requests = payload["requestIds"]
+        if not isinstance(requests, list) or not 1 <= len(requests) <= image_inputs.MAX_RECORDS:
+            raise ProtocolError("Invalid image requests.")
+        await self.session.image_inputs.dismiss([request_key(value) for value in requests])
+        return {"dismissed": True}
+
+    async def image_read(self, payload):
+        require_fields(payload, {"entryId", "sequence", "index", "offset"})
+        entry_id = require_string(payload["entryId"], "entryId")
+        position = [payload[name] for name in ("sequence", "index", "offset")]
+        if (len(entry_id) > 128 or any(type(value) is not int or value < 0 for value in position) or position[0] < 1):
+            raise ProtocolError("Invalid image position.")
+        return await self.session.image_inputs.read(entry_id, *position)
 
     async def lookup(self, payload):
         require_fields(payload, {"requestId"})
@@ -282,6 +306,17 @@ class SessionRelay:
         if not owned:
             return write_result(await asyncio.shield(receipt.outcome))
         outcome = receipt.outcome
+        record = None
+        if pixels:
+            inputs = self.session.image_inputs
+            if (earlier := inputs.records.get(key)) is not None:
+                # An earlier binding settled this request. It never reaches native twice.
+                outcome.set_result(earlier.outcome())
+                return write_result(outcome.result())
+            record = inputs.begin(key, native_command, turn_id, len(refs))
+            if record is None:
+                outcome.set_result({"status": "completed", "result": refusal("dedup-capacity")})
+                return write_result(outcome.result())
         issued = locked = False
         task = asyncio.current_task()
         lock = self.queue_order[native_command]
@@ -310,22 +345,22 @@ class SessionRelay:
                 if turn_id != self.active_turn():
                     result = {"accepted": False, "reason": "stale-turn"}
                 elif pixels:
-                    result = await self._write_images(native_command, turn_id, message, refs, receipt, issued_write, fence)
+                    result = await self._write_images(native_command, turn_id, message, refs, receipt, issued_write,
+                                                      fence, record)
                 else:
                     # rpc() reaches stdin.write before its first suspension.
                     release_order()
                     await self.session.rpc(native_command, message=message, _timeout=None)
                     result = {"turnId": turn_id, "accepted": True, "delivery": "native-queue"}
         except asyncio.CancelledError:
-            if pixels and not issued:
-                fenced = self.image_acceptances.get(task, False)
-                outcome.set_result({"status": "completed", "result": {
-                    "accepted": False, "reason": "stale-turn" if fenced else "cancelled"}})
-                if fenced and task.uncancel() == 0:
-                    return write_result(outcome.result())
-            else:
+            if issued or not pixels:
                 outcome.set_result({"status": "unknown"})
-            raise
+                raise
+            fenced = self.image_acceptances.get(task, False)
+            outcome.set_result({"status": "completed", "result": {
+                "accepted": False, "reason": "stale-turn" if fenced else "cancelled"}})
+            if not fenced or task.uncancel() != 0:
+                raise
         except TimeoutError:
             if pixels and not issued:
                 outcome.set_result({"status": "completed", "result": {"accepted": False, "reason": "source-timeout"}})
@@ -345,23 +380,33 @@ class SessionRelay:
         finally:
             self.image_acceptances.pop(task, None)
             release_order()
+            if record is not None:
+                self.session.image_inputs.replied(record, outcome.result())
+        if record is not None and record.state == "refused":
+            # A later process learns of a refusal only from its record.
+            await self.session.image_inputs.flush()
         return write_result(outcome.result())
 
-    def reserve(self, key, fingerprint):
+    def recorded(self, key, fingerprint):
+        """The receipt `key` still has, or None. Another intent under the same key is refused."""
         now = self.clock()
         # A pending write retains its slot until it settles, even after lookup
         # expires. Duplicate waiters never cancel the original write.
         for old_key, receipt in tuple(self.receipts.items()):
             if receipt.outcome.done() and now - receipt.first_seen >= RECEIPT_TTL:
                 del self.receipts[old_key]
-        if prior := self.receipts.get(key):
-            if not prior.matches(fingerprint):
-                raise ProtocolError("Conflicting requestId.")
+        prior = self.receipts.get(key)
+        if prior is not None and not prior.matches(fingerprint):
+            raise ProtocolError("Conflicting requestId.")
+        return prior
+
+    def reserve(self, key, fingerprint):
+        if prior := self.recorded(key, fingerprint):
             return prior, False
         if len(self.receipts) >= MAX_RECEIPTS:
             return None, False
         outcome = asyncio.get_running_loop().create_future()
-        receipt = self.receipts[key] = Receipt(now, fingerprint, outcome)
+        receipt = self.receipts[key] = Receipt(self.clock(), fingerprint, outcome)
         return receipt, True
 
     def drop_list_snapshot(self, snapshot_id):
@@ -369,6 +414,12 @@ class SessionRelay:
         for token, page in tuple(self.list_pages.items()):
             if page.snapshot_id == snapshot_id:
                 del self.list_pages[token]
+
+    def purge_list_snapshots(self):
+        now = self.clock()
+        for identifier, (_, deadline) in tuple(self.list_snapshots.items()):
+            if now >= deadline:
+                self.drop_list_snapshot(identifier)
 
     def retain_list_snapshot(self, identifier, snapshot, row_field):
         # Account for the catalog and cursors even when the client uses limit=1.
@@ -392,10 +443,7 @@ class SessionRelay:
 
     async def list_page(self, payload, selector, row_field, read_snapshot, *, lock=None):
         payload = require_object(payload)
-        now = self.clock()
-        for identifier, (_, deadline) in tuple(self.list_snapshots.items()):
-            if now >= deadline:
-                self.drop_list_snapshot(identifier)
+        self.purge_list_snapshots()
         if set(payload) == {"cursor"}:
             cursor = require_string(payload["cursor"], "cursor")
             page = self.list_pages.get(cursor)
@@ -493,7 +541,8 @@ class SessionRelay:
         return await self.resource_write(studio_selections.SET, {"kind": kind, "changes": changes},
                                          payload["requestId"], response_id, manual_operation)
 
-    async def resource_write(self, method, value, request_id, response_id, manual_operation=None):
+    async def resource_write(self, method, value, request_id, response_id, manual_operation=None, *, change=None):
+        """One write under the relay's receipts and admission. `change` applies a method that this class does not."""
         key = request_key(request_id)
         try:
             fingerprint = hashlib.sha256(
@@ -510,7 +559,7 @@ class SessionRelay:
         operation_type = studio_selections.SelectionWrite if method == studio_selections.SET else profile_reselection.Operation
         operation = operation_type(session.studio_resources, manual_operation=manual_operation)
         try:
-            result = await self.apply_resource(method, value, operation)
+            result = await self.apply_resource(method, value, operation, change)
         except (Exception, asyncio.CancelledError) as error:
             if operation.uncertain_effect:
                 session.studio_resources.mark_uncertain()
@@ -521,6 +570,8 @@ class SessionRelay:
                 # receives the cancelled card. Preserve its D16 recovery.
                 outcome = {"status": "completed", "result": refusal(
                     "consent-required", cause="cancelled", recovery=profile_reselection.recovery(operation.original))}
+            elif isinstance(error, profile_reselection.Stopped) and change is not None:
+                outcome = {"status": "completed", "result": refusal("consent-required", cause="cancelled")}
             else:
                 outcome = {"status": "completed", "rpcCode": getattr(error, "code", -32603)}
             if isinstance(error, asyncio.CancelledError):
@@ -534,7 +585,7 @@ class SessionRelay:
             await session.studio_resources.publish()
         return settled
 
-    async def apply_resource(self, method, value, operation):
+    async def apply_resource(self, method, value, operation, change=None):
         session = self.session
         resources = session.studio_resources
         if resources.waiting_operation is not None or self.resource_write_busy():
@@ -558,6 +609,8 @@ class SessionRelay:
                         session.reset_cancellation()
                         operation.generation = session.cancel_generation
                     operation.require_current()
+                    if change is not None:
+                        return await change(session, value, operation)
                     if method == "profiles/use":
                         expected = {"accepted": True, "activeAgent": value["name"] if value else None,
                                     "activeRef": value, "toolOverride": None}
@@ -579,7 +632,7 @@ class SessionRelay:
         return (session.mutation_lock.locked() or session.changing or session.turn_active or session.stop_pending()
                 or (worker_unavailable and not session.compaction_recovery_needed))
 
-    async def _write_images(self, command, turn, message, refs, receipt, issued, fence):
+    async def _write_images(self, command, turn, message, refs, receipt, issued, fence, record):
         session = self.session
         server = session.server
         model, generation, stop = fence
@@ -602,25 +655,28 @@ class SessionRelay:
         if len(refs) > budget["count"]:
             raise image_policy.ImageRejected("image-count")
         left = min(image_policy.MAX_SUBMISSION_BYTES, budget["rawBytes"])
-        images, digests = [], []
+        caption = not message.strip()
+        tag = image_policy.running_image_tag(record.request, caption) + ","
+        images, digests, sizes = [], [], []
         self.acquiring_images = True
         try:
             for ref in refs:
                 body, digest = await server.host_bytes.acquire(session.id, self.binding_id, ref,
                                                                min(budget["imageBytes"], left), current=current)
                 mime = image_policy.inspect_image(body, max_side=budget["sidePixels"])
-                images.append({"type": "image", "mimeType": mime,
-                               "data": image_policy.RUNNING_IMAGE_WIRE_PREFIX + base64.b64encode(body).decode("ascii")})
+                images.append({"type": "image", "mimeType": mime, "data": tag + base64.b64encode(body).decode("ascii")})
                 digests.append(digest)
+                width, height = image_policy.image_size(body)
+                sizes.append({"mimeType": mime, "width": width, "height": height, "bytes": len(body)})
                 left -= len(body)
             del body
-            caption = not message.strip()
             native_message = image_policy.CAPTION if caption else message
             text_bytes = len(native_message.encode("utf-8"))
             if text_bytes + sum(len(image["data"]) for image in images) >= policy["bodyBytes"]:
                 raise image_policy.ImageRejected("provider-body-limit")
             if text_bytes + len(images) * policy["imageTokens"] + policy["outputTokens"] > policy["contextTokens"]:
                 raise image_policy.ImageRejected("provider-context-limit")
+            await session.image_inputs.sending(record, sizes, caption)
             live = await session.rpc("get_state", _timeout=5)
             if (not live.get("isStreaming", live.get("is_streaming", False))
                     or live.get("isCompacting", live.get("is_compacting", False))
@@ -648,6 +704,8 @@ IMAGE_REQUESTS = {
     METHOD_PREFIX + "input/steer-images": SessionRelay.steer_images,
     METHOD_PREFIX + "input/follow-up-images": SessionRelay.follow_up_images,
     METHOD_PREFIX + "input/image-state": SessionRelay.image_state,
+    METHOD_PREFIX + "input/image-read": SessionRelay.image_read,
+    METHOD_PREFIX + "input/image-dismiss": SessionRelay.image_dismiss,
 }
 
 RESOURCE_REQUESTS = {

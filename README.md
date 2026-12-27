@@ -15,14 +15,17 @@ beta.2 Preview 내부 검증 빌드는 ACP `117cf6c9d536c4aa98b1f3a6481c12464584
 | 기능 | 어댑터·본체 구현 | Studio 연결 |
 |---|---|---|
 | 세션 생성·목록·복구·분기·종료 | native session + SQLite 이력·설정·요청 기록 | 표준 ACP, 분기 전환은 client action |
+| CLI에서 만든 세션 | native 세션 폴더를 읽어 목록으로 제공하고 같은 파일에서 이어 씀 | `session/list`의 `aelix/nativeSessions` |
 | 모델·추론·권한 변경 | native setter, 모델별 추론 수준, 실행 전 승인 | `configOptions`, legacy modes/models |
 | 텍스트·추론·도구·이미지 입력 | 스트리밍, 실패·취소, 파일 위치 | 표준 ACP |
 | 세션 지침 | 클라이언트의 규칙·스킬 색인을 사용자 메시지 대신 native system prompt로 전달. 세션 파일에는 저장하지 않음 | `_meta["aelix/sessionInstructions"]` |
+| 시작 프로필 | `session/new`가 지정한 프로필을 응답 전에 적용하고 기록. 이름이 없거나 ref가 다르면 세션을 남기지 않고 거부 | `_meta["aelix/sessionProfile"]` |
 | 서브에이전트 진행 | native `aelix_subagent`·`aelix_child` → 부모 `agent` 도구 호출의 `tool_call_update` + `_meta` (`lastText`·`stuck`·`wrappingUp`·`currentTool`·`end` 포함). `aelix/nestedToolCalls`를 선언한 클라이언트에는 자식의 도구 호출도 `"<자식 id>:<호출 id>"` 도구 호출로(`session/load` 재생도 선언한 클라이언트에만) | 표준 ACP (기존 도구 카드), 중첩은 선택 |
 | 자식 제어 | `_aelix/manage children/list·events·steer·wrap_up·stop`: 턴·`agents/run` 중에도 응답, 워커 재시작·종료 중에는 거부 | `_aelix/manage` 화면 연결 필요 |
 | 자식 재개 | `_aelix/manage children/resume {id, task}`: 모델이 위임했다가 멈춘 자식을 그 세션에서 이어 실행(native aelix-ai #836). `agents/run`처럼 세션 잠금을 잡고 같은 deadline·취소를 씀 | `_aelix/manage` 화면 연결 필요 |
 | 자식 승인 | native `childApproval` → `session/request_permission` (Allow once / Allow for this agent / Reject). native가 버린 질문은 `$/cancel_request`로 거둠 | 표준 ACP, `aelix/clientActions` 클라이언트 |
 | 작업 알림 | native `aelix_notice` → `_aelix/notice`, `children/notices`가 알림 턴 실행 | `aelix/notices` 선언 필요 |
+| 부모에 귀속된 자식 (Studio S3) | `aelix/sessionRelay`의 `children/` 요청·알림: 목록·기록·steer·wrap-up·stop·notice 턴, 활동 힌트, 자식 승인. 부모별 목록은 `session/new`·`load`·`fork` 응답에 실림 | Host S3 relay와 Studio 화면 필요 |
 | 세션 잠금 | native "already open" 거부와 ACP 세션 lease를 구조화된 오류로 | 오류 표시 |
 | 슬래시 명령 | 명시적 라우터 + native 확장·스킬·프롬프트 실행 | 목록·텍스트는 표준, TUI 대화창은 client action |
 | 설정·인증 | 타입을 제한한 사용자 설정, 같은 AuthStorage의 키·OAuth | `_aelix/manage` 화면 연결 필요 |
@@ -95,7 +98,9 @@ Ask 세션의 위임 자식은 2026-11-18 오너 결정("default로 돌며 물�
 변경 전마다 묻습니다. `aelix/clientActions`를 선언한 클라이언트에 한해, native가 `children/list`를
 광고하면 어댑터가 `ui/enable {enabled: true, childApprovals: true}`를 보내고, 자식의 질문을
 `session/request_permission`으로 전달합니다. 선택지는 **Allow once / Allow for this agent / Reject**이고
-취소·클라이언트 오류·교체된 epoch의 요청은 모두 거부(`cancelled`)로 답합니다. 자식이 끝나거나 멈추거나
+취소·클라이언트 오류·교체된 epoch의 요청은 모두 거부(`cancelled`)로 답합니다. 자식이 물으려면 native
+실행 환경에 native `tui` extra의 패키지(`prompt_toolkit`, `rich`, `wcwidth`)가 모두 있어야 합니다. 하나라도
+없으면 질문이 오지 않고, 그 도구 호출은 실행되지 않으며, 자식은 `failed`로 끝납니다. 자식이 끝나거나 멈추거나
 native가 질문을 거두면(`withdrawn`·`denied`, 새 epoch) 어댑터는 native에 거부로 답하고 클라이언트에
 ACP `$/cancel_request`를 보냅니다. 이를 무시하는 클라이언트의 대화창은 열려 있지만 그 답은 효과가 없습니다.
 질문 하나는 native의 300초가 지나면 native가 스스로 끝냅니다. 그렇지 않은 클라이언트(`aelix/clientActions`

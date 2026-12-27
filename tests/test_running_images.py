@@ -21,12 +21,17 @@ from unittest.mock import AsyncMock, patch
 import test_session_relay as text_relay
 
 from aelix_acp import image_policy
-from aelix_acp.runtime import host_bytes, native_frames, session_relay
+from aelix_acp.runtime import host_bytes, image_inputs, native_frames, session_relay
 from aelix_acp.runtime.studio_resources import StudioResources
 from aelix_acp.server import Server
 from aelix_acp.session import Session
 from aelix_acp.wire.errors import ProtocolError
 from aelix_acp.wire.transport import StdoutWriter
+
+
+# The marker of the first development adapters, and the one that names its request.
+LEGACY_TAG = "aelix-acp:running-image:v1"
+TAG = image_policy.running_image_tag("019b0000000070008000000000000001", True)
 
 
 def png_chunk(kind, data):
@@ -129,7 +134,7 @@ class ImagePolicyTests(unittest.TestCase):
         messages = [
             Message("user", [Text("retain text"), Image(data=encoded)]),
             Message("toolResult", [Image(source=url) for _ in range(19)]),
-            Message("user", [Image(data=image_policy.RUNNING_IMAGE_WIRE_PREFIX + encoded)]),
+            Message("user", [Image(data=TAG + "," + encoded)]),
         ]
         projected, expected, stats = image_policy.project_images(
             messages, image_policy.limits(policy), Image, Text
@@ -299,19 +304,22 @@ class ImagePolicyTests(unittest.TestCase):
 
         encoded = base64.b64encode(png()).decode()
         regular = Image(encoded)
-        queued = Image(image_policy.RUNNING_IMAGE_WIRE_PREFIX + encoded)
-        message = Message("user", [regular, queued])
-        replaced = image_policy.preserve_image_origin(message, Image)
-        self.assertEqual(replaced.content, [regular, Image(encoded, image_policy.RUNNING_IMAGE_SOURCE)])
-        for original in (message, replaced):
-            projection, images, stats = image_policy.project_images([original], None, Image, Text)
-            self.assertEqual(projection[0].content, [regular, Text(image_policy.PLACEHOLDER)])
-            self.assertFalse(images)
-            self.assertEqual(stats["reasons"], {"model-unverified": 1})
         budget = image_policy.limits(image_policy.VERIFIED_IMAGE_POLICIES[0])
-        projection, images, _ = image_policy.project_images([message], budget, Image, Text)
-        self.assertEqual(projection[0].content, replaced.content)
-        self.assertEqual(images.total(), 2)
+        for tag in (LEGACY_TAG, TAG):
+            with self.subTest(tag=tag):
+                queued = Image(tag + "," + encoded)
+                message = Message("user", [regular, queued])
+                replaced = image_policy.preserve_image_origin(message, Image)
+                self.assertEqual(replaced.content, [regular, Image(encoded, tag)])
+                self.assertIsNone(image_policy.preserve_image_origin(replaced, Image))
+                for original in (message, replaced):
+                    projection, images, stats = image_policy.project_images([original], None, Image, Text)
+                    self.assertEqual(projection[0].content, [regular, Text(image_policy.PLACEHOLDER)])
+                    self.assertFalse(images)
+                    self.assertEqual(stats["reasons"], {"model-unverified": 1})
+                projection, images, _ = image_policy.project_images([message], budget, Image, Text)
+                self.assertEqual(projection[0].content, replaced.content)
+                self.assertEqual(images.total(), 2)
 
     def test_full_request_validator_counts_ordinary_images_and_rejects_remote(self):
         policy = image_policy.VERIFIED_IMAGE_POLICIES[0]
@@ -328,13 +336,13 @@ class ImagePolicyTests(unittest.TestCase):
     def test_running_history_marker_crosses_read_boundary(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "session.jsonl"
-            path.write_bytes(
-                json.dumps({"text": '"source": "' + image_policy.RUNNING_IMAGE_SOURCE + '"'}).encode()
-            )
-            self.assertFalse(image_policy.has_running_image(path))
-            marker = json.dumps({"source": image_policy.RUNNING_IMAGE_SOURCE}).encode()
-            path.write_bytes(b" " * (65536 - len(marker) // 2) + marker)
-            self.assertTrue(image_policy.has_running_image(path))
+            for tag in (LEGACY_TAG, TAG):
+                path.write_bytes(json.dumps({"text": '"source": "' + tag + '"'}).encode())
+                self.assertFalse(image_policy.has_running_image(path))
+                for marker in ({"source": tag}, {"data": tag + ",iVBOR"}):
+                    marker = json.dumps(marker).encode()
+                    path.write_bytes(b" " * (65536 - len(marker) // 2) + marker)
+                    self.assertTrue(image_policy.has_running_image(path))
 
 
 class HostBytesTests(unittest.IsolatedAsyncioTestCase):
@@ -443,6 +451,9 @@ class ImageRelayTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         (Path(temp.name) / "image-ready").touch()
         self.session.server = self.server
+        self.session.image_inputs = image_inputs.ImageInputs(self.session)
+        # Windows cannot remove the directory while a record is still being written.
+        self.addAsyncCleanup(self.session.image_inputs.flush)
         self.session.id = "session-1"
         self.session.socket_dir = temp.name
         self.session.image_generation = "generation"
@@ -591,7 +602,9 @@ class ImageRelayTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         self.session.rpc.side_effect = stalled
-        with patch.object(session_relay, "IMAGE_REQUEST_SECONDS", 0.01):
+        # The record's commit can outlast this limit, which must expire after the native write.
+        with (patch.object(session_relay, "IMAGE_REQUEST_SECONDS", 0.01),
+              patch.object(self.session.image_inputs, "sending", AsyncMock())):
             for _ in range(2):
                 with self.assertRaises(ProtocolError) as error:
                     await self.submit()
@@ -601,6 +614,26 @@ class ImageRelayTests(unittest.IsolatedAsyncioTestCase):
             await self.request(session_relay.LOOKUP_METHOD, {"requestId": self.input()["requestId"]}),
             {"status": "unknown"},
         )
+
+    async def test_timeout_while_recording_refuses_without_a_native_write(self):
+        inputs = self.session.image_inputs
+        store = inputs.sending
+
+        async def slow(*args):
+            await store(*args)
+            await asyncio.Event().wait()
+
+        with (patch.object(session_relay, "IMAGE_REQUEST_SECONDS", 0.01), patch.object(inputs, "sending", slow)):
+            for _ in range(2):
+                self.assertEqual(await self.submit(), {"accepted": False, "reason": "source-timeout"})
+        self.session.rpc.assert_not_awaited()
+        # The refusal replaces the row that was stored for the write, also for the next process.
+        await inputs.flush()
+        reopened = image_inputs.ImageInputs(self.session)
+        reopened.load()
+        for records in (inputs, reopened):
+            self.assertEqual([(row["status"], row["reason"]) for row in records.listed()],
+                             [("refused", "source-timeout")])
 
     async def test_malformed_jpeg_sos_never_writes_a_queue(self):
         for index, raw in enumerate(malformed_jpegs(), 1):

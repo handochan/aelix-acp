@@ -24,9 +24,9 @@ jobs:
       - run: aelix-acp --version
   native:
     name: Native release and ACP (${{ matrix.target }})
-    # Intel's native suite has taken 32 minutes before the image/Stop and packaging steps.
-    # Windows' pinned suite alone has taken 11-19.7 minutes (passing runs up to 19.2 minutes in total).
-    timeout-minutes: ${{ matrix.target == 'darwin-x64' && 40 || matrix.target == 'win32-x64' && 35 || 20 }}
+    # The suite alone (926 tests) takes 34-36 minutes on Intel macOS, 21-25 on Windows, 18-20 on linux-x64 and
+    # 10-15 on arm64. The image/Stop and packaging steps follow. A test that hangs ends by its own limit.
+    timeout-minutes: ${{ matrix.target == 'darwin-x64' && 60 || matrix.target == 'win32-x64' && 45 || 35 }}
     strategy:
       fail-fast: false
       matrix:

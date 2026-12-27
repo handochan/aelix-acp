@@ -37,12 +37,19 @@ def open_store(directory: str) -> sqlite3.Connection:
     db.execute("""CREATE TABLE IF NOT EXISTS fork_points (
         session_id TEXT NOT NULL, turn TEXT NOT NULL, native_id TEXT NOT NULL, entry_id TEXT NOT NULL,
         PRIMARY KEY(session_id,turn)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS native_sessions (
+        id TEXT PRIMARY KEY, file TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, updated INTEGER NOT NULL,
+        stamp TEXT NOT NULL, offered INTEGER NOT NULL) WITHOUT ROWID""")
     db.execute("CREATE TABLE IF NOT EXISTS preferences (session_id TEXT PRIMARY KEY, value TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS turns (session_id TEXT NOT NULL, request_key TEXT NOT NULL, state TEXT NOT NULL, result TEXT, fingerprint TEXT, PRIMARY KEY(session_id,request_key))")
     if "fingerprint" not in {row[1] for row in db.execute("PRAGMA table_info(turns)")}:
         db.execute("ALTER TABLE turns ADD COLUMN fingerprint TEXT")
     db.execute("CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, value TEXT NOT NULL)")
     db.execute("CREATE INDEX IF NOT EXISTS events_session ON events(session_id,sequence)")
+    db.execute("CREATE TABLE IF NOT EXISTS image_inputs (session_id TEXT NOT NULL, request_id TEXT NOT NULL, mode TEXT NOT NULL, "
+               "turn_id TEXT NOT NULL, image_count INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT, "
+               "caption INTEGER, images TEXT NOT NULL, dismissed INTEGER NOT NULL, "
+               "PRIMARY KEY(session_id,request_id))")
     db.execute("""CREATE TABLE IF NOT EXISTS recovered_history (
         session_id TEXT NOT NULL, position INTEGER NOT NULL, value TEXT,
         PRIMARY KEY(session_id,position)) WITHOUT ROWID""")
@@ -107,6 +114,17 @@ def save_session(db, row, preferences, inherited_history=None):
     if inherited_history is not None:
         insert_history(db, row[0], inherited_history)
         db.execute("DELETE FROM pending_forks WHERE session_id=?", (row[0],))
+
+
+def delete_session(db: sqlite3.Connection, session_id: str) -> None:
+    """Remove everything ACP stored for one session. Its native file is separate."""
+    db.execute("DELETE FROM preferences WHERE session_id=?", (session_id,))
+    db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+    db.execute("DELETE FROM events WHERE session_id=?", (session_id,))
+    db.execute("DELETE FROM image_inputs WHERE session_id=?", (session_id,))
+    db.execute("DELETE FROM recovered_history WHERE session_id=?", (session_id,))
+    db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
+    db.execute("DELETE FROM fork_points WHERE session_id=?", (session_id,))
 
 
 def legacy_permission_mode(db: sqlite3.Connection, session_id: str):
@@ -309,21 +327,26 @@ def _cache_recovered_history(directory, session_id, updates, stop):
         _recovery_transaction(db, stop, insert, batch, finish=marker)
 
 
-def history_records(db: sqlite3.Connection, session_id: str):
-    """Yield the store, stable position and display update in replay order."""
+def history_records(db: sqlite3.Connection, session_id: str, *, tools_only: bool = False):
+    """Yield the store, stable position and display update in replay order.
+
+    With `tools_only`, rows that name no tool call are skipped before they are
+    decoded. Most rows of a long session are pieces of streamed text.
+    """
+    tools = """ AND (instr(value, '"toolCallId"') OR instr(value, '"parentToolCallId"'))""" if tools_only else ""
     # A replay can await client output while this connection records live
     # updates. Keep the same cutoff for the lifetime of the cursor.
     (last,) = db.execute("SELECT max(sequence) FROM events WHERE session_id=?", (session_id,)).fetchone()
     if db.execute("SELECT 1 FROM recovered_history WHERE session_id=? AND position=-1", (session_id,)).fetchone():
         for position, value in db.execute("SELECT position,value FROM recovered_history WHERE session_id=? "
-                                          "AND position>=0 ORDER BY position", (session_id,)):
+                                          f"AND position>=0{tools} ORDER BY position", (session_id,)):
             update = json.loads(value)
             if update.get("sessionUpdate") == "agent_message_chunk":
                 # Cache membership establishes native origin for pre-upgrade rows.
                 update.setdefault("_meta", {}).setdefault(ASSISTANT_ORIGIN_META, "model")
             yield "recovered", position + 1, update
-    for sequence, value in db.execute("SELECT sequence,value FROM events WHERE session_id=? AND sequence<=? "
-                                      "ORDER BY sequence", (session_id, last)):
+    for sequence, value in db.execute("SELECT sequence,value FROM events WHERE session_id=? AND sequence<=?"
+                                      f"{tools} ORDER BY sequence", (session_id, last)):
         yield "events", sequence, json.loads(value)
 
 

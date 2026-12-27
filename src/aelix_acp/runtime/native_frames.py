@@ -5,6 +5,7 @@ import json
 import re
 
 from . import native_history
+from ..image_policy import RUNNING_REQUEST_TAG
 
 CONTROL_PREFIX = 1024
 FRAME_LIMIT = 16 * 1024**2
@@ -17,6 +18,9 @@ RESPONSE = re.compile(
     rb'^\s*\{\s*"type"\s*:\s*"response",\s*"command"\s*:\s*"(?P<command>[a-z_]+)",'
     rb'\s*"success"\s*:\s*(?P<success>true|false),\s*"id"\s*:\s*"(?P<id>[0-9a-f]{32})"'
 )
+# A withdrawal has the shape of an ignored frame: its messages come first, its type last.
+WITHDRAWN = re.compile(rb'"type"\s*:\s*"input_withdrawn"\s*\}\s*$')
+TAIL_BYTES = 256
 TOOL_CANDIDATE = re.compile(rb'^\s*\{\s*"(?:tool_call_id|toolCallId|type)"\s*:')
 SYMBOL = re.compile(rb'["{}\[\]:,\s]')
 STRING_SYMBOL = re.compile(rb'["\\]')
@@ -123,6 +127,25 @@ class ToolEnvelope:
         return {}
 
 
+class IgnoredFrame:
+    """Drain an ignored line, keeping its end and the running-image requests it names."""
+
+    def __init__(self):
+        self.tail = b""
+        self.requests = {}
+
+    def feed(self, chunk):
+        data = self.tail + chunk
+        if b"running-image:v2;" in data:
+            self.requests.update((match[1].decode("ascii"), None) for match in RUNNING_REQUEST_TAG.finditer(data))
+        self.tail = data[-TAIL_BYTES:]
+
+    def event(self):
+        if WITHDRAWN.search(self.tail):
+            return {"type": "input_withdrawn", "runningImages": list(self.requests)}
+        return None
+
+
 async def _scan_tool(tool, data):
     # A dense JSON array takes much longer to scan than a single image string.
     # Yield even when the pipe already has data and StreamReader.read can
@@ -149,7 +172,7 @@ async def read_frames(reader, *, private, wants_history, on_data=None):
     limit = None
     tool = history = None
     history_id = None
-    ignored = oversized = False
+    ignored, oversized = None, False
     while chunk := await reader.read(65536):
         if on_data is not None:
             on_data()
@@ -169,11 +192,15 @@ async def read_frames(reader, *, private, wants_history, on_data=None):
             elif oversized:
                 if tool is not None:
                     await _scan_tool(tool, chunk[start:end])
-            elif not ignored:
+            elif ignored is not None:
+                ignored.feed(chunk[start:end])
+            else:
                 line.extend(chunk[start:end])
                 if limit is None and (len(line) >= CONTROL_PREFIX or newline >= 0):
                     prefix = line[:CONTROL_PREFIX]
-                    ignored = private and IGNORED.match(prefix) is not None
+                    if private and IGNORED.match(prefix) is not None:
+                        ignored = IgnoredFrame()
+                        ignored.feed(bytes(line))
                     response = RESPONSE.match(prefix)
                     history_response = response and response["command"] == b"get_messages"
                     if history_response:
@@ -192,7 +219,7 @@ async def read_frames(reader, *, private, wants_history, on_data=None):
                     if not private:
                         raise ValueError("Native response exceeds the frame limit")
                     prefix = line[:CONTROL_PREFIX]
-                    if not ignored and TOOL_CANDIDATE.match(prefix) and not RESPONSE.match(prefix):
+                    if ignored is None and TOOL_CANDIDATE.match(prefix) and not RESPONSE.match(prefix):
                         tool = ToolEnvelope()
                         await _scan_tool(tool, line)
                     del line[CONTROL_PREFIX:]
@@ -206,9 +233,11 @@ async def read_frames(reader, *, private, wants_history, on_data=None):
                     history = None
                     yield None, None, (history_id, messages)
                     del messages
-                elif not ignored:
+                elif ignored is None:
                     yield line, (tool.event() if tool is not None else {}) if oversized else None, None
+                elif (event := ignored.event()) is not None:
+                    yield line, event, None
                 line = bytearray()
-                limit = tool = history = history_id = None
-                ignored = oversized = False
+                limit = tool = history = history_id = ignored = None
+                oversized = False
             start = end

@@ -24,12 +24,13 @@ from . import __version__
 from .wire.errors import (BackendError, ProtocolError, SESSION_LOCKED, TURN_FAILED_AFTER_DISPATCH,
                           fork_head_changed, require_object, require_string)
 from .runtime.store import (open_store, load_preferences, history_records, legacy_permission_mode,
-                            save_preferences, cache_recovered_history, display_recorded_update,
+                            save_preferences, cache_recovered_history, delete_session, display_recorded_update,
                             with_assistant_origin, write_store)
 from .runtime.controls import MODE_IDS
 from .runtime.resource_identifiers import public_text_fields
 from .runtime.studio_resources import SELECTION_MUTATIONS
 from .runtime.studio_selections import SelectionTargetIO
+from .runtime import child_relay
 from .runtime import managed_extensions
 from .runtime.subagents import META_KEY as SUBAGENTS_META
 from .stdio import StdinReader, offer_stderr, write_diagnostic
@@ -37,9 +38,11 @@ from .wire.transport import decode_frame, encode_frame, ErrorReplies, InvalidFra
 from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
-from .runtime import (forks, host_bytes, manual_approval, native_history, profile_reselection, session_instructions,
-                      session_lock, session_relay, transcript)
+from .runtime import (extension_relay, forks, host_bytes, manual_approval, native_history, native_sessions,
+                      profile_reselection, session_instructions, session_lock, session_profile, session_relay,
+                      transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
+from .runtime.image_inputs import visible as visible_images
 
 from .session import CONCURRENT_CONTROLS, LONG_CONTROLS, Session, text_content, tool_call
 from .wire.errors import session_changing
@@ -78,6 +81,7 @@ class Server:
         self.selection_target_io = SelectionTargetIO()
         self.initialized = False
         self.relay_enabled = False
+        self.relay_ad = None  # This connection's handshake lists, the upper bound of every open reply.
         self.manual_approval_enabled = False
         self.host_bytes = None
         # Populate only with exact provider/model/API/endpoint routes that pass
@@ -86,7 +90,10 @@ class Server:
         self.active_request_ids = set()
         self.sessions = {}
         self.pending_stop_sessions = {}
+        self.restarting = {}  # Sessions replacing their worker under the binding they keep.
         self.starting_ids = set()
+        self.native_sessions_lock = asyncio.Lock()
+        self.native_sessions_complete = False
         self.pending = {}
         self.manual_requests = {}
         self.response_limits = {}
@@ -399,7 +406,7 @@ class Server:
                 raise native_history.unavailable() from None
         return updates
 
-    def native_message_updates(self, session, message, *, canonical=False):
+    def native_message_updates(self, session, message, *, canonical=False, position=None):
         role = message.get("role")
         if role not in ("user", "assistant", "toolResult"):
             return  # Harness-only messages aren't transcript rows.
@@ -411,7 +418,10 @@ class Server:
             return
         kind = "user_message_chunk" if role == "user" else "agent_message_chunk"
         has_text = False
-        for block in native_history.content_blocks(message):
+        blocks, marker = native_history.content_blocks(message), None
+        if canonical and session.private_host and (shown := visible_images(message, position or {})) is not None:
+            blocks, marker = shown
+        for block in blocks:
             block_type = block.get("type")
             if role == "assistant" and block_type == "toolCall":
                 call_id = native_history.tool_identity(block.get("tool_call_id") or block.get("id"))
@@ -442,6 +452,8 @@ class Server:
                     for offset in range(0, len(text), native_history.TEXT_CHUNK):
                         yield {"sessionUpdate": kind,
                                "content": native_history.text_block(text[offset:offset + native_history.TEXT_CHUNK])}
+        if marker is not None:
+            yield {"sessionUpdate": kind, "content": native_history.text_block("\n\n" + marker if blocks else marker)}
 
     async def replay_history(self, session):
         await session.live_history.flush()
@@ -450,7 +462,9 @@ class Server:
         nesting = session.declares(NESTED_TOOL_CALLS)
         if session.transcript_enabled():
             snapshot = await transcript.read(
-                session.rpc, lambda message: self.native_message_updates(session, message, canonical=True))
+                session.rpc, lambda message, position: self.native_message_updates(
+                    session, message, canonical=True, position=position),
+                newest=transcript.NEWEST_MESSAGES if session.transcript_pages() else None)
             session.require_live_worker()
             async for update in transcript.reconcile(snapshot, recorded, session_id=session.id, nesting=nesting):
                 if session.private_host:
@@ -472,6 +486,27 @@ class Server:
                 await session.notify("session/update", {"sessionId": session.id, "update": update})
                 await asyncio.sleep(0)
         return None
+
+    async def older_history(self, session, params):
+        """The messages in front of one that the client already has, in the form of a replay."""
+        if not session.transcript_pages():
+            raise ProtocolError("Older history was not negotiated", -32601)
+        entry_id = require_string(params.get("beforeEntryId"), "beforeEntryId")
+        limit = params.get("limit", transcript.PAGE_MESSAGES)
+        if type(limit) is not int or not 1 <= limit <= transcript.MAX_PAGE_MESSAGES:
+            raise ProtocolError(f"limit must be an integer from 1 to {transcript.MAX_PAGE_MESSAGES}")
+        await session.live_history.flush()
+        recorded = [(store, sequence, display_recorded_update(update, protected=session.private_host))
+                    for store, sequence, update in history_records(self.db, session.id, tools_only=True)]
+        page = await transcript.read_before(
+            session.rpc, lambda message, position: self.native_message_updates(
+                session, message, canonical=True, position=position), entry_id, limit)
+        updates = []
+        async for update in transcript.reconcile(page, recorded, session_id=session.id,
+                                                 nesting=session.declares(NESTED_TOOL_CALLS), older=True):
+            updates.append({key: value for key, value in update.items() if key != "rawOutput"}
+                           if session.private_host else update)
+        return {**page.marker, "updates": updates}
 
     async def fork_head(self, params):
         parent = require_string(params.get("sessionId"), "sessionId")
@@ -559,7 +594,7 @@ class Server:
                 raise
             finally:
                 self.starting_ids.discard(identifier)
-        return session_relay.bind_session(session, result, binding_id)
+        return child_relay.bind_session(session, result, binding_id)
 
     async def close_session(self, session):
         # Defense in depth: normal dispatch acquires the activity lease first
@@ -580,10 +615,15 @@ class Server:
             resource = method.removeprefix(session_relay.METHOD_PREFIX)
             return await self.relay_request(handler, params, response_id=response_id,
                                             manual=resource in manual_approval.LIVE_METHODS)
+        if child_relay.negotiated(self) and (handler := child_relay.REQUESTS.get(method)):
+            return await self.child_request(handler, params, response_id)
         if handler := session_relay.REQUESTS.get(method):
-            return await self.relay_request(handler, params)
+            return await self.relay_request(handler, params, through_restart=method == session_relay.LOOKUP_METHOD)
         if self.host_bytes is not None and (handler := session_relay.IMAGE_REQUESTS.get(method)):
             return await self.relay_request(handler, params)
+        if self.managed_extensions is not None and (handler := extension_relay.REQUESTS.get(method)):
+            return await self.relay_request(handler, params, response_id=response_id,
+                                            manual=method == extension_relay.SET, through_restart=True)
         if method.startswith(session_relay.METHOD_PREFIX):
             raise ProtocolError("Unsupported session relay method.", -32601)
         if method == "_aelix/manage" and isinstance(params.get("action"), str) and params["action"] in CONCURRENT_CONTROLS:
@@ -607,6 +647,8 @@ class Server:
                     binding = resources.binding()
                     if replacement is not None and binding is not None and replacement != binding:
                         resources.retire_replaced_approval(replacement)
+                        if child_relay.negotiated(self):
+                            candidate.void_questions(lambda _key: True)
                     else:
                         resources.retire_pre_dispatch_writes()
             if (live is not None and method == "_aelix/manage" and params.get("action") == "resources/reload"
@@ -619,6 +661,17 @@ class Server:
                 raise ProtocolError("Session is already starting", -32000)
             registered = session_id in self.sessions or self.db.execute(
                 "SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone()
+            if not registered and method == "session/load" and isinstance(params.get("cwd"), str) and await write_store(
+                    self.args.state_dir, native_sessions.adopt, session_id,
+                    str(Path(params["cwd"]).expanduser().resolve()), self.args.profile):
+                try:
+                    with acquire_lease(self.args.state_dir, session_id, purpose="activity"):
+                        return await self.dispatch_request(method, params)
+                except BaseException:
+                    # Another adapter can have opened it meanwhile. That one holds the lease and the record.
+                    with contextlib.suppress(ProtocolError), acquire_lease(self.args.state_dir, session_id):
+                        await write_store(self.args.state_dir, native_sessions.release, session_id)
+                    raise
             if registered:
                 action = params.get("action")
                 selection_write = (live is not None and method == "_aelix/manage"
@@ -650,7 +703,12 @@ class Server:
                 raise ProtocolError("Saved session does not match this workspace and profile")
         return await self.dispatch_request(method, params)
 
-    async def relay_request(self, handler, params, *, manual=False, **kwargs):
+    async def relay_request(self, handler, params, *, manual=False, through_restart=False, **kwargs):
+        """One request of the session's current binding.
+
+        A session that replaces its own worker keeps its binding. A handler that answers
+        for that window by itself is served `through_restart`. Any other is refused.
+        """
         if not self.relay_enabled:
             raise ProtocolError("Session relay was not negotiated.", -32601)
         fields = {"sessionId", "bindingId", "payload"}
@@ -659,17 +717,37 @@ class Server:
         session_relay.require_fields(params, fields)
         session_id = require_string(params["sessionId"], "sessionId")
         binding_id = require_string(params["bindingId"], "bindingId")
-        session = self.sessions.get(session_id)
+        restarting = self.restarting.get(session_id) if through_restart else None
+        session = restarting or self.sessions.get(session_id)
         relay = session.input_relay if session is not None else None
-        if (relay is None or relay.binding_id != binding_id or session_id in self.starting_ids
+        if (relay is None or relay.binding_id != binding_id
                 or session.studio_resources.retired_binding == binding_id
-                or session.studio_resources.restore_operation is not None):
+                or (restarting is None and (session_id in self.starting_ids
+                                            or session.studio_resources.restore_operation is not None))):
             raise ProtocolError("Session relay binding is unavailable.", session_relay.SCOPE_DENIED)
         if "response_id" in kwargs:
             session_relay.validate_response_id(kwargs["response_id"])
         if manual and self.manual_approval_enabled and relay.manual_ready:
             kwargs["manual_operation"] = manual_approval.live_operation(params.get("_meta"))
         return await handler(relay, params["payload"], **kwargs)
+
+    async def child_request(self, handler, params, response_id):
+        """One S3 request, in the binding the open reply granted it to (ACP #66).
+
+        Outside the activity lease and mutation_lock, as the direct children actions
+        are. A binding whose worker is being replaced is still the caller's, so its
+        handlers answer for it.
+        """
+        session_relay.require_fields(params, {"sessionId", "bindingId", "payload"})
+        session_id = require_string(params["sessionId"], "sessionId")
+        binding_id = require_string(params["bindingId"], "bindingId")
+        session = self.sessions.get(session_id) or self.restarting.get(session_id)
+        relay = session.input_relay if session is not None else None
+        if (relay is None or relay.binding_id != binding_id or relay.children is None
+                or not relay.children.announced or session.studio_resources.retired_binding == binding_id):
+            raise child_relay.scope_denied()
+        session_relay.validate_response_id(response_id)
+        return await handler(relay.children, params["payload"], response_id=response_id)
 
     async def intervene(self, params):
         session_id = require_string(params.get("sessionId"), "sessionId")
@@ -696,8 +774,9 @@ class Server:
             forks.recover(self.db, self.args.state_dir)
             self.initialized = True
             self.client_capabilities = capabilities
-            relay_ad = session_relay.advertisement(capabilities)
+            relay_ad = extension_relay.advertise(session_relay.advertisement(capabilities), self.managed_extensions)
             self.relay_enabled = relay_ad is not None
+            relay_ad = self.relay_ad = child_relay.advertise(relay_ad, capabilities)
             self.manual_approval_enabled = self.relay_enabled and manual_approval.offered(capabilities)
             if self.relay_enabled and host_bytes.offered(capabilities):
                 self.host_bytes = host_bytes.HostBytes(self)
@@ -705,15 +784,17 @@ class Server:
                     "agentInfo": {"name": "aelix-acp", "title": f"Aelix {self.args.profile.title()}", "version": __version__},
                     "agentCapabilities": {"loadSession": True, "promptCapabilities": {"embeddedContext": True, "image": True},
                                           "mcpCapabilities": {"http": True, "sse": True},
-                                          "sessionCapabilities": {"list": {}, "delete": {}, "close": {},
+                                          "sessionCapabilities": {"list": {"_meta": {native_sessions.META: 1}},
+                                                                  "delete": {}, "close": {},
                                                                   "fork": {"_meta": {forks.EXPECTED_HEAD: 1, forks.POINT: 1}}},
                                           "_meta": {SUBAGENTS_META: {"version": 1, "on": "tool_call_update"},
                                                     **({session_relay.META_KEY: relay_ad} if relay_ad else {}),
                                                     **({manual_approval.META_KEY: manual_approval.VERSION}
                                                        if self.manual_approval_enabled else {}),
                                                     **({host_bytes.META_KEY: {"version": 1}} if self.host_bytes else {}),
-                                                    transcript.META: transcript.VERSION,
+                                                    transcript.META: transcript.PAGES,
                                                     session_instructions.META: session_instructions.VERSION,
+                                                    session_profile.META: session_profile.VERSION,
                                                     "aelix/errors": {"sessionLocked": SESSION_LOCKED, "turnFailedAfterDispatch": TURN_FAILED_AFTER_DISPATCH}}},
                     "_meta": {"aelix/control": {"version": 1, "methods": ["_aelix/capabilities", "_aelix/manage"],
                               "clientActionCapability": "aelix/clientActions"},
@@ -727,6 +808,7 @@ class Server:
             if not isinstance(params.get("mcpServers", []), list):
                 raise ProtocolError("mcpServers must be an array")
             instructions = session_instructions.requested(params.get("_meta"))
+            profile = session_profile.requested(params.get("_meta")) if method == "session/new" else None
             if not Path(cwd).is_dir():
                 raise ProtocolError("Session cwd must be an existing directory")
             session_file = None
@@ -760,6 +842,7 @@ class Server:
                 session.index_snapshot = index_snapshot
                 session.client_mcp = params.get("mcpServers", [])
                 session.instructions = instructions
+                session.opening_profile = profile
                 if method == "session/load":
                     self.pending_stop_sessions[session_id] = session
                     session.studio_resources.opening_load = True
@@ -787,7 +870,7 @@ class Server:
                 if self.sessions.get(session_id) is session:
                     self.sessions.pop(session_id, None)
                 if session:
-                    await session.close()
+                    await (session.close() if profile is None else session.discard())
                 raise
             finally:
                 self.pending_stop_sessions.pop(session_id, None)
@@ -798,7 +881,7 @@ class Server:
                 result["_meta"][transcript.META] = session.load_display_frames
             else:
                 session.load_display_frames = None
-            return session_relay.bind_session(session, result, binding_id)
+            return child_relay.bind_session(session, result, binding_id)
         if method == "session/close":
             return await self.close_session(self.session(params))
         if method == "session/delete":
@@ -819,15 +902,7 @@ class Server:
                     if live:
                         await live.close()
                         close_completed = True
-                    def delete_records(db):
-                        db.execute("DELETE FROM preferences WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
-                        db.execute("DELETE FROM events WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM recovered_history WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM fork_points WHERE session_id=?", (session_id,))
-
-                    await write_store(self.args.state_dir, delete_records)
+                    await write_store(self.args.state_dir, delete_session, session_id)
                     if live is not None and self.sessions.get(session_id) is live:
                         self.sessions.pop(session_id)
             except BaseException:
@@ -841,7 +916,11 @@ class Server:
                 self.starting_ids.discard(session_id)
             return {}
         if method == "session/list":
-            clauses, values = ["profile=?"], [self.args.profile]
+            table, clauses, values = "sessions", ["profile=?"], [self.args.profile]
+            if native := native_sessions.requested(params):
+                table, clauses, values = "native_sessions", ["offered"], []
+                if not params.get("cursor"):
+                    await native_sessions.refresh(self)
             if params.get("cwd"):
                 clauses.append("cwd=?")
                 values.append(str(Path(require_string(params["cwd"], "cwd")).expanduser().resolve()))
@@ -857,14 +936,18 @@ class Server:
                     raise ProtocolError("Invalid session cursor") from None
                 clauses.append("(updated < ? OR (updated = ? AND id < ?))")
                 values.extend([updated, updated, identifier])
-            rows = self.db.execute("SELECT id,cwd,title,updated FROM sessions WHERE " + " AND ".join(clauses) +
+            rows = self.db.execute(f"SELECT id,cwd,title,updated FROM {table} WHERE " + " AND ".join(clauses) +
                                    " ORDER BY updated DESC,id DESC LIMIT 101", values).fetchall()
-            from datetime import datetime, timezone
+            from datetime import datetime, timedelta, timezone
+            # `fromtimestamp` asks the C library, and that of Windows refuses times after the year 3000.
+            epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
             result = {"sessions": [{"sessionId": r[0], "cwd": r[1], "title": r[2],
-                       "updatedAt": datetime.fromtimestamp(r[3], timezone.utc).isoformat()} for r in rows[:100]]}
+                       "updatedAt": (epoch + timedelta(seconds=r[3])).isoformat()} for r in rows[:100]]}
             if len(rows) > 100:
                 row = rows[99]
                 result["nextCursor"] = base64.urlsafe_b64encode(json.dumps([row[3], row[0]]).encode()).decode().rstrip("=")
+            if native:
+                result["_meta"] = {native_sessions.META: {"complete": self.native_sessions_complete}}
             return result
         if method == "session/prompt":
             session = self.session(params)
@@ -893,6 +976,8 @@ class Server:
                 await session.recover_after_compaction()
                 result = await session.controls.set(config_id, value)
             return result if method == "session/set_config_option" else {}
+        if method == transcript.PAGE:
+            return await self.older_history(self.session(params), params)
         if method == "_aelix/capabilities":
             session = self.session(params)
             return {"version": 1, "runtime": session.controls.capabilities,
@@ -1002,7 +1087,9 @@ class Server:
             if request_id is None and (method in {"initialize", "session/load", "session/prompt"}
                                        or method.startswith(session_relay.METHOD_PREFIX)):
                 return  # These methods are requests and require a correlated reply.
-            kwargs = {"response_id": request_id} if method in session_relay.RESOURCE_REQUESTS else {}
+            kwargs = ({"response_id": request_id}
+                      if method in session_relay.RESOURCE_REQUESTS or method in extension_relay.REQUESTS
+                      or method in child_relay.REQUESTS else {})
             result = await self.dispatch(method, message.get("params") or {}, **kwargs)
             if request_id is not None:
                 response = {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -1013,7 +1100,9 @@ class Server:
                     session = self.sessions.get(result.get("sessionId") or message.get("params", {}).get("sessionId"))
                 resources = getattr(session, "studio_resources", None)
                 restore_operation = getattr(resources, "restore_operation", None)
-                relay = session.input_relay if session is not None and self.manual_approval_enabled else None
+                relay = session.input_relay if session is not None else None
+                if relay is not None and not self.manual_approval_enabled and relay.children is None:
+                    relay = None
                 if restore_operation is None and relay is None:
                     await self.send(response)
                 else:
@@ -1024,6 +1113,8 @@ class Server:
                             resources.starting_binding = None
                         if relay is not None and session is not None and session.input_relay is relay:
                             relay.manual_ready = True
+                            if relay.children is not None:
+                                relay.children.announce()
 
                     try:
                         await self.send(response, before_send=admit_binding)
@@ -1045,7 +1136,7 @@ class Server:
                 return
             if request_id is not None and not replied:
                 error = {"code": getattr(exc, "code", -32603), "message": str(exc)}
-                if method in session_relay.RESOURCE_REQUESTS or (
+                if method in session_relay.RESOURCE_REQUESTS or method in extension_relay.REQUESTS or (
                         method.startswith(session_relay.METHOD_PREFIX) and error["code"] == -32601):
                     error["message"] = "Outcome unknown." if error["code"] == -33100 else "Request refused."
                 elif isinstance(exc, ProtocolError) and exc.data is not None:
@@ -1054,6 +1145,8 @@ class Server:
                 if (method == "_aelix/manage" and isinstance(params, dict) and params.get("action") in (
                         "resources/list", "tools/set_active", "agents/show", "mcp/status", "mcp/configure")):
                     error = public_text_fields(error, "message")
+                if method in child_relay.REQUESTS:
+                    error = child_relay.error_fields(error["code"])  # Never native's text.
                 await self.send({"jsonrpc": "2.0", "id": request_id, "error": error})
             else:
                 detail = type(exc).__name__ if self.host_bytes else str(exc)

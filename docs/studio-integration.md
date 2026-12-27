@@ -39,7 +39,9 @@ against its checksums. Advertise client actions only after implementing them.
 6. Send slash commands as normal prompt text. Do not execute a second client
    copy. Unknown commands fail; `//` is ordinary text.
 7. Support cancel, paginated list (`nextCursor` → `cursor`) and delete.
-   Delete removes ACP records, retaining native transcript files.
+   Delete removes ACP records, retaining native transcript files. The list
+   holds sessions that ACP created or opened. For the rest see
+   [Sessions created outside ACP](#sessions-created-outside-acp).
 
 Input supports text, text embedded resources, resource links and base64
 PNG/JPEG/GIF/WebP up to 8 MiB decoded per image, subject to 16 MiB frames and
@@ -205,14 +207,17 @@ are emitted in order. One assistant entry can contain text, thoughts and tool
 calls. A result is a separate `toolResult` entry, projected to the related
 card's terminal `tool_call_update`. Every native entry has at least one
 update, including empty or unencodable rows. Image blocks use display
-placeholders. Bounded display projections can omit oversized tool inputs or
+placeholders. On a Host connection, images that arrived during a run use the
+block in [Running images](running-images.md#outcome-after-a-reload-and-images-in-the-history)
+instead. Bounded display projections can omit oversized tool inputs or
 results. The same snapshot replays the same keys and order on each load. One
 load includes each logical entry once, even where ACP had already recorded
 its content or a terminal result. A valid empty snapshot has
 `totalMessages: 0`; a damaged but readable native path sets `recovered: true`.
 
 The adapter advertises support in `agentCapabilities._meta["aelix/transcript"]`
-as `{"version":1}`. The native `v0.1.1` release includes aelix-ai #655 and offers
+as `{"version":1,"pages":1}`. The `pages` field belongs to
+[long sessions](#long-sessions). The native `v0.1.1` release includes aelix-ai #655 and offers
 `transcript/list` on eligible writer-owned CLI-RPC bindings. Host #4 requires
 both the adapter offer and the session capability to apply replay.
 
@@ -224,7 +229,8 @@ from the completed snapshot marker, which appears only after canonical replay.
 When both the offer and per-session native capability are present, assistant
 and tool stream updates carry live metadata when native supplies it. ACP emits
 live user chunks with their end receipt so the host can associate the submitted
-input with its stored message. A live delta and its later settlement look like this:
+input with its stored message. Only a message with images from a run also has a
+`messageId`, which lets the Host add it to the running turn. A live delta and its later settlement look like this:
 
 ```json
 {
@@ -294,6 +300,68 @@ reconstruction. The archive preserves the original representation.
 
 The native pin and Host #4 integration are coordinated under Studio D16.
 
+### Long sessions
+
+A complete replay of a long session is slow, and beyond 64 MiB or 65,536
+messages it fails. A client that offers
+`clientCapabilities._meta["aelix/transcript"] = {"version":1,"pages":1}` gets the
+newest part instead and asks for the rest when it needs it.
+
+`session/load` then replays about the last 1,000 messages of the selected
+branch, or fewer when they exceed 16 MiB. A shorter branch is replayed
+completely. The marker names the first replayed message in `firstSequence`, so
+the replay covers `firstSequence` to `totalMessages`:
+
+```json
+{"_meta": {"aelix/transcript": {
+  "version": 1, "nativeSessionId": "native-123", "leafId": "0000bb80", "firstSequence": 47002,
+  "totalMessages": 48000, "totalFrames": 1332, "recovered": false
+}}}
+```
+
+`_aelix/transcript/page` returns the messages in front of one that the client
+already has. `limit` is 1 to 500 messages and defaults to 200. It also works
+while a turn is running, but it can pause the streamed answer: native reads the
+whole file again after a message was stored, about 1 s for 48,000 messages. Ask
+for a page when the user needs it, not ahead.
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"_aelix/transcript/page",
+ "params":{"sessionId":"acp-session","beforeEntryId":"0000b79a","limit":200}}
+```
+
+```json
+{"version":1,"nativeSessionId":"native-123","firstSequence":46802,"recovered":false,"updates":[]}
+```
+
+`updates` holds the same objects as the `update` of a replayed `session/update`,
+in order, up to the message right before `beforeEntryId`. The history ends when
+`firstSequence` is 1. The ancestors of an entry never change, so a page stays
+valid while the session continues, and also after it moved to another branch.
+An unknown entry is `native_history_unavailable`.
+
+- A part never starts with a tool result: a result comes with its call. A part
+  can therefore hold a few messages less than the limit, or more when a single
+  call has more results than the limit.
+- A page holds about 4 MiB and drops its oldest messages first. A message that
+  exceeds this alone is replaced by `[Native message unavailable.]`. A call stays
+  with all its results, even when they exceed it together.
+- Tool card IDs are unambiguous within one part. Two parts can hold cards with
+  the same raw ID. The durable key of a card is its entry.
+- Adapter updates without a call of their own come with the load. A page holds
+  only the updates that belong to its calls.
+- With `pages`, replayed coordinates carry `timestamp`, the time of the native
+  message in milliseconds, where native stored one. It stores none for a user
+  message. The message after it is the better estimate: the answer follows soon,
+  but the message in front can be hours older.
+- `recovered` means that native skipped damaged lines of the file. The pages of
+  such a session work as well.
+
+`scripts/make_long_session.py` writes a synthetic session of 48,000 messages in
+about 117 MB, the acceptance case of
+[aelix-studio #8](https://github.com/handochan/aelix-studio/issues/8).
+[Product validation](product-validation.md#long-sessions) has the measurements.
+
 ## Session instructions (Studio #182)
 
 A client can give the model context of its own, such as an assistant's rules or
@@ -320,6 +388,52 @@ the session without it, as the terminal CLI does.
 `text` is at most 1 MiB of UTF-8, native's limit for a prompt file. A malformed
 value returns `-32602` before a worker starts, and blank text is ignored. Without
 the advertisement, a client has only the user message to carry such context.
+
+## Session profile at start (Studio #146)
+
+Studio's teams, schedules and channels open a conversation and send its first
+turn with no user present. A client whose conversation must run under an agent
+profile from that first turn names the profile in `session/new`. When
+`agentCapabilities._meta["aelix/sessionProfile"]` is `{version:1}`, send:
+
+```json
+{"_meta":{"aelix/sessionProfile":{"version":1,"profile":{"name":"quiet","scope":"user","revision":"sha256:..."}}}}
+```
+
+`profile` is a `ProfileRef` as `profiles/list` and `profiles/show` return it
+([below](#studio-session-profiles-tools-and-project-selections)). ACP replies
+only when native runs under exactly that profile and the session has recorded
+it, as `profiles/use` does.
+
+ACP compares the whole ref with the profile that native finds under the name in
+that workspace. A trusted project's own profile of the same name is therefore a
+different ref. Native compares the ref itself when it advertises
+`profileRefGuard:1`. The pinned native does not, so ACP reads the profile,
+compares it, applies it by name, reads it back and compares again. The A to B
+to A limit of the interim pin applies here too.
+
+Any other outcome refuses the start with `-32004`. Nobody is asked to accept a
+changed profile, because the client is the one to choose again:
+
+| Outcome | `error.data` |
+|---|---|
+| No profile has the name, or native does not load it in a session (a profile with `extensions:`, an unknown tool) | `{kind:"profile_unavailable",profile:name}` |
+| The profile's scope or revision differs | `{kind:"profile_reselection_required",reason:"unanswered",recovery:{action:"restore-original-and-reopen",original:ref}}` |
+| The runtime cannot apply profiles | `{kind:"restrictions_unenforceable",methods:["agents/use"]}` |
+
+A malformed value or an unknown version returns `-32602` before a worker starts.
+A key that is present is never ignored, `null` included.
+
+A refused start leaves no session. Native writes a session file and its `.lock`
+when it starts, before any profile applies, so ACP ends the worker and removes
+both, and its own record, before it replies. It does the same when the client
+disconnects during the start. An adapter that is killed, or a native that exits
+before it names the file, can leave a file without a conversation. The CLI's
+resume lists leave such files out.
+
+`session/load` and `session/fork` do not read this key. They restore the
+recorded profile, and a changed one still needs the approval described below.
+The vectors are in `tests/fixtures/studio-146-session-profile-v1.json`.
 
 ## HEAD fork
 
@@ -393,6 +507,54 @@ the request fails before a child is written with `-33003` and `kind:
 "fork_point_unavailable"`. The child starts without the parent's context
 measurement, which describes a later point.
 
+## Sessions created outside ACP
+
+`sessionCapabilities.list._meta["aelix/nativeSessions"] = 1` advertises a second
+listing: sessions that native stores and that ACP did not create, such as those
+of the terminal client. Ask for it with the same key. `cwd` and `cursor` work as
+usual, and the standard list is unchanged.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"session/list","params":{"_meta":{"aelix/nativeSessions":1}}}
+```
+
+```json
+{"sessions":[{"sessionId":"05de95b0-3b55-4b7d-9be2-ad68d8facece","cwd":"/work/app",
+  "title":"Fix the login test","updatedAt":"2026-12-20T00:00:00+00:00"}],
+ "_meta":{"aelix/nativeSessions":{"complete":true}}}
+```
+
+Any other value of the request key is `-32602`. Without `cwd`, the list covers
+every folder of the operating system account. The host decides who may see it.
+
+`sessionId` is the native session ID. `session/load` with that ID and `cwd`
+opens the session under the same ID and continues in the same native file. The
+native writer lock still applies: while the terminal client holds the session,
+the load fails with `-33001`, and the same request succeeds after it closes.
+A session that failed to open does not enter the standard list. An opened
+session stays in this listing, so a client leaves out the ones it already shows.
+
+A request without a cursor reads the native session folder first. It starts a
+worker without a session, MCP server or project, which uses native's own
+`/resume` labels and writes nothing. Files that have not changed since the last
+request are not read again. Reading stops after 20 seconds, and the next request
+reads the rest. `complete` is `false` when sessions can be missing from the
+reply: the time ran out, a project's folder or a file could not be read, or
+files were skipped as damaged and no session was left. A title is one line of at
+most 200 characters and needs no package of native's `tui` extra.
+
+These sessions are not listed: those without a conversation, those whose folder
+no longer exists, those ACP already serves under an ID of its own, and those
+with an ID that is not 1 to 128 printable ASCII characters. A damaged file is
+skipped, and links are not followed. When the worker fails, lacks a module or
+cannot read the session folder itself, the reply is `-32603` with
+`kind: "native_sessions_unavailable"`. A session folder set with `--session-dir`
+is not supported here; `AELIX_CODING_AGENT_SESSION_DIR` is.
+
+Native control-v1 has no catalog method. With one
+([aelix-ai #290](https://github.com/handochan/aelix-ai/issues/290)) ACP would
+not need the pinned release's library for this.
+
 ## Closing the native writer
 
 When `agentCapabilities.sessionCapabilities.close` is advertised, send
@@ -425,11 +587,17 @@ are available through the same conversation extension route as running input.
 | `tools/set-active` | `{names,requestId}` | On success, persisted `toolOverride` and native `activeTools`. An empty array explicitly enables zero tools. |
 | `selections/list` | `{kind,limit?}` or `{kind,cursor}` | Project and global scope status, selection rows, policy pending, and next cursor |
 | `selections/set` | `{scope:"project",kind,changes,requestId}` | Saved project changes, relative filenames, mismatches, and native apply status |
+| `extensions/overrides/list`, `extensions/overrides/set` | See [managed extension overrides](studio-extension-overrides.md#session-relay) | Advertised only by an adapter with a managed extension snapshot |
 | `requests/lookup` | `{requestId}` | Receipt in the original binding, with `pending`, `completed`, `unknown`, or `unavailable` status |
 
-A `ProfileRef` contains `name`, `scope` and `revision`. Its SHA-256 includes the
-scope, resolved file URI and original Markdown bytes. Lists use a default page
-size of 40 and accept limits from 1 to 100. A binding retains up to eight
+A `ProfileRef` contains `name`, `scope` and `revision`. The revision is the
+SHA-256 of `studio-profile/1`, the scope and the source, each followed by a NUL
+byte, and then the original Markdown bytes. The source of a user or project
+profile is its resolved file URI. A bundled profile ships with the app, whose
+path can change: macOS runs a downloaded app from a random path until the user
+moves it. Its source is therefore its place in the bundle, `bundled:agents/`
+followed by the file name. Only native assigns that scope. Lists use a default
+page size of 40 and accept limits from 1 to 100. A binding retains up to eight
 snapshots with a 2 MiB total budget and a 60-second expiration. A full budget
 refuses new snapshots and preserves existing cursors until expiry or state
 invalidation. Start again when a cursor is stale. The 256 KiB reply limit reserves space for JSON-RPC
@@ -485,10 +653,11 @@ recovery and first-file creation returns `consent-required` with
 During opening `session/load`, ACP can issue the profile card for the
 requested session and provisional H1 binding before returning the echo. The
 card uses `operation:"load"` and `purpose:"profile-reselection"`. Live
-`_aelix/session/profiles/use` and `_aelix/session/selections/set` can issue a
-card after the binding echo. They use the opaque operation ID from
+`_aelix/session/profiles/use`, `_aelix/session/selections/set` and
+`_aelix/session/extensions/overrides/set` can issue a card after the binding
+echo. They use the opaque operation ID from
 `params._meta["aelix/manualApproval"].operation` and the corresponding purpose
-`profile-reselection` or `project-file-create`.
+`profile-reselection`, `project-file-create` or `extension-override`.
 
 Each card is a `session/request_permission` request of at most 64 KiB with a
 fresh string RPC ID, two one-shot choices (`allow-once` and `reject-once`),
@@ -512,18 +681,19 @@ A declined, cancelled, or unanswered card follows the D16 refusal or recovery
 path. ACP rechecks profile operation lifetime at native application, SQLite
 commit admission, and binding publication.
 
-Host shows a card's title, `rawInput.description` and choices. Neither card
+Host shows a card's title, `rawInput.description` and choices. No card
 carries free text from a profile or a request. The description holds only
 lines that ACP writes, and the enumerated `rawInput.consent` object holds the
 same values. The profile card shows the profile's name, which D16 validates.
 The first-file card lists the request's public selection keys, with each
 control, format, line separator and paragraph separator character escaped as
-`\uXXXX`.
+`\uXXXX`. The extension card shows the launcher's extension ID.
 
 | Purpose | `rawInput.consent` |
 |---|---|
 | `profile-reselection` | `permissionMode` and `writesNeedApproval` before and after (the session's Ask or Yolo mode, which the card leaves as it is); the profile's `approvalMode` and `scope` before and after; `changed` or `unchanged` for `tools`, `skills`, `extensions`, `delegation`, `model`, `prompt` and `description`; and `characters` before and after for the prompt and the description |
 | `project-file-create` | `permissionMode`, `writesNeedApproval`, `projectFile:".aelix/settings.json"`, `creates:true`, `kind`, and the request's public `turnOn` and `turnOff` keys |
+| `extension-override` | `permissionMode`, `writesNeedApproval`, `extensionId`, `override` before and after (`inherit`, `on` or `off`), `enabled` before and after (what the setting asks for), and `defaultEnabled` (`null` when the extension is not installed) |
 
 The profile card also shows both revisions. Its groups cover every displayed
 field except `source`, whose scope the card shows, and `approvalMode`, which
@@ -955,6 +1125,12 @@ at once, "즉시 대화창 (권장)"):
             {"optionId":"reject-once","name":"Reject","kind":"reject_once"}]}
 ```
 
+**Required packages.** Native's environment must contain the packages of native's
+`tui` extra: `prompt_toolkit`, `rich` and `wcwidth`. v0.1.1 loads its terminal
+dialog on the way to a child's question. In a bundle that lacks one of them no
+question arrives. The call does not run, and the child ends as `failed`.
+`tests/test_native_child_relay.py` checks this.
+
 For a nesting client (as above), `toolCallId` is the same id as the nested call
 and `title` is that card's own title, the tool's name, so the request does not
 rename the card. `parentToolCallId` is sent only to a nesting client
@@ -998,6 +1174,111 @@ child of an Ask session runs under native `plan` (read-only), as before. This
 is narrower than the owner's Q-A (2026-11-18, "default로 돌며 물어봄 (권장)"),
 which has every Ask session's child ask: keeping the questions to clients that
 declared client actions is the lead's call.
+
+### Studio S3: one parent's children over the session relay
+
+ACP #66 serves Studio's child view over `aelix/sessionRelay`. The frozen contract is
+[S3 delegated children](studio-93-s3-contract.md) with its
+[examples](../tests/fixtures/studio-93-s3-v1.json). `tests/test_child_relay.py`,
+`test_child_control.py` and `test_child_wake.py` replay ACP's side of them through the
+real server loop. The direct `_aelix/manage children/` actions above are unchanged.
+
+**Negotiation.** Offer `aelix/sessionRelay = {version:1, notifications:true}`. The
+handshake then lists the S3 names ACP implements, as an upper bound. The echo on
+`session/new`, `load` and `fork` carries this parent's own finite `requests` and
+`notifications` beside the nonce, from the live worker's `capabilities.methods`. An S3 name
+needs a parent that can be listed and its own native method, and a control-v1 reply
+with all seven of its keys. A host that offers `notifications:false` keeps the
+nonce-only echo. ACP checks the method again when it serves a request: one the worker
+lost answers `-33102` at once, one it gained waits for the next open.
+
+| Name after `_aelix/session/` | Payload | Result |
+|---|---|---|
+| `children/list` | `{}`, or `{epoch,page}` to continue | `{epoch,children,nextPage,childApprovals,notice}`. Rows carry `id`, `parentToolCallId`, `profile`, `state`, `end`, `seq` and `lowSeq` |
+| `children/events` | `{epoch,childId,afterSeq?}` | Native's retained records of that child from the cursor on, with `nextSeq`, `lowSeq`, `gap` and `hasMore` |
+| `children/steer` | `{epoch,childId,text,mode?,requestId}` | `{outcome,phase,verb,ended,reason}`. `mode` is `steer` or `follow_up` |
+| `children/wrap-up` | `{epoch,childId,requestId}` | As above with `verb:"wrap_up"` |
+| `children/stop` | `{epoch,childId,requestId}` | `{state}`, the state native saw when its stop returned, often still `running` |
+| `children/notices` | `{requestId}`, the wake key | `{started,placed,placedInTurn,reason,remaining,stopReason}`, or `{stopReason:"cancelled"}` |
+| `children/activity` (notification) | | `{epoch,children:[{id,state,end,seq}]}`, or `{epoch,resync:true}` when the client should list again |
+| `children/notice` (notification) | | `{event:"queued",data:{},requestId}` with the wake key |
+
+A page holds whole rows or records within the 256 KiB line limit. The first list page
+fixes its snapshot for 60 seconds, in the binding's shared budget of eight snapshots and
+2 MiB. A refusal is a result, `{accepted:false,reason}`, with `stale-epoch`,
+`stale-page`, `invalid-cursor`, `result-too-large` or `session-changing`. A child of
+another parent, one native no longer keeps and one that never existed all answer
+`-33102`. Errors carry a code and a fixed message, never native's text.
+
+ACP answers from what the bound worker published. It follows native's epoch, keeps every
+live child and the latest 64 ended ones, and folds a list reply where it stands among
+the frames. Activity is sent at most ten times a second, each changed child once per
+frame. When ACP replaces the worker under a binding it keeps (a trust or delegation
+change, compaction recovery), it asks the client to list again. After `agents/enable false`
+the new worker has no children to list: no hint follows, and the next request gets `-33102`.
+
+**Control.** The three writes work during `session/prompt` and `agents/run`. Each names an
+epoch, a child and a UUIDv7. ACP reserves the binding's receipt for that key, method and
+payload before anything is written, shares the 256 receipts and 600 seconds of running
+input, and hands native at most one line per key. The same key returns the same outcome,
+also after the child ended or the epoch changed, and `requests/lookup` reads it. Another
+payload under it is `-32602`. `stale-epoch`, `ended`, `session-changing` and
+`dedup-capacity` are refusals from before the hand-over. Native's typed `not_sent`
+passes with `reason:null`. A typed `unknown`, an error text, a timeout or a worker that
+ended after the hand-over is `-33100` with an `unknown` receipt. ACP never repeats one.
+
+Native's controls take a bare child id, so ACP proves the target itself
+(`src/aelix_acp/runtime/child_hub.py`). It checks the binding, the live method, the
+epoch and the child in the step that writes the line, to the worker whose frames and
+lists named them. Native replaces its hub in place for `resources/reload`,
+`sessions/branch`, a session switch, or an extension command that reloads. ACP cannot know
+what an extension command will do, so every one counts. From such a line until native has
+answered it and named an epoch again, all three writes answer `session-changing`, Stop
+included, and the client is then asked to list again. Offer them again once that list is in.
+
+An extension that keeps its command's context can also reload later, which nothing
+announces. Native starts its input lines in order, ends the old children first and mints a
+child id for one run only. A write that crosses such a reload therefore finds no child, and
+never another one. `tests/test_native_child_relay.py` shows both orders of a stop and a
+reload, an extension command that reloads, a later reload and two parents on the released
+worker. A write that is not in `child_relay.FENCED` is neither listed nor served.
+
+**Notices.** The `children/notice` and `children/notices` pair needs a job service and a
+listable parent. ACP gives a queued notice one key, shows it in `children/list` as
+`notice:{requestId}` and sends it once. Every tab and reconnect of the binding shares
+that key, and it buys at most one native notice turn. ACP runs the turn under
+`mutation_lock` and the activity lease, as it runs a prompt, also for the direct
+`_aelix/manage children/notices`. While something ACP drives holds that lock the answer
+is `busy`: no receipt is kept, the key stays armed, and the client tries it again when
+the parent's turn has ended. A `session/fork` of the parent is `busy` too and ends no
+turn, so try the key again after it as well. A key that is not the armed one is
+`stale-wake`.
+
+Once the line is written the key is spent. A turn that ran and left `remaining > 0`, or a
+notice native queues after its reply, opens the next round with a new key, sent after the
+callers of the last round have their answers. A turn that did not start, was cancelled
+or ended in an error opens none: the next queued notice does. Native's own refusal of
+a parent that is not idle comes as text, so it is `-33100` and the receipt reads
+`unknown`. A key ends with its worker and with the epoch it was seen on. A notice native
+announces while it reloads or starts, or once it has, belongs to what comes after and
+gets a new key. One it announces while delegation is being switched off is not sent: the
+next one goes out as `_aelix/notice`.
+
+Every `agent_message_chunk`, `agent_thought_chunk` and tool update of that turn carries
+`params._meta["aelix/noticeTurn"] = {requestId}` with the JSON-RPC id of the relay request
+that started it. A child of an earlier turn that reports meanwhile does not. The mark is
+not recorded. A worker with jobs and no children keeps `_aelix/notice`; a binding
+with the pair does not get both.
+
+**Approvals.** Declare `aelix/childApprovals:true` beside the relay offer. It enables
+native child approvals for this parent and nothing else: other native dialogs stay
+cancelled. ACP sends one `ui/enable` per relay worker, with both `enabled` and
+`childApprovals`, because native takes its approver back when a later call omits it.
+`children/list` reports what native confirmed, not whether the
+[required packages](#child-approvals) are there. The question is the standard
+`session/request_permission` above. ACP asks it only for a live child of the current
+epoch, and holds one that arrives during an open until the open reply is on stdout.
+Replacing the binding withdraws it.
 
 ## Packaging and acceptance
 

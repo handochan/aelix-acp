@@ -38,7 +38,8 @@ TOOL_STATUS = {"ok": "completed", "failed": "failed", "no_result": "failed"}
 END_STATUS = {"completed": "completed", "wrapped_up": "completed"}
 
 
-def _key(event, data):
+def frame_key(event, data):
+    """`((epoch, child id), seq)` of a well-formed `aelix_child` frame, or None."""
     if event not in CHILD_EVENTS or not isinstance(data, dict):
         return None
     child, seq, epoch = data.get("id"), data.get("seq"), data.get("epoch")
@@ -140,7 +141,7 @@ class ChildRoutes:
 
     def accept(self, event, data):
         """`(key, parent)` for a frame to route, or None for one to drop."""
-        parsed = _key(event, data)
+        parsed = frame_key(event, data)
         if parsed is None:
             return None
         key, seq = parsed

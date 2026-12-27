@@ -1,11 +1,15 @@
 """Transcript/list validation and ACP recovery from recorded display events."""
 
 import base64
+import contextlib
 import json
+import sqlite3
 import unittest
+from unittest import mock
 
 from aelix_acp.runtime import transcript
 from aelix_acp.runtime.children import CHILD_META
+from aelix_acp.runtime.store import ASSISTANT_ORIGIN_META, history_records
 from aelix_acp.wire.errors import ProtocolError
 
 
@@ -22,7 +26,7 @@ def text_message(text, role="user"):
     return {"role": role, "content": text}
 
 
-def project(message):
+def project(message, position):
     yield {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": message["content"]}}
 
 
@@ -227,3 +231,114 @@ class TranscriptToolTests(unittest.IsolatedAsyncioTestCase):
                 replay = [update async for update in transcript.reconcile(snapshot, records(recorded), session_id="acp", nesting=True)]
                 self.assertEqual(len(replay), 1)
                 self.assertEqual("aelix/subagents" in replay[0]["_meta"], preserve)
+
+
+class TranscriptRangeTests(unittest.IsolatedAsyncioTestCase):
+    """Ranges of a branch: the budget, the cut at tool results, and what native must answer."""
+
+    def branch(self, *messages, **coordinates):
+        """Native's answers for a branch of (role, text) messages, one message per page."""
+        rows = [row(index, f"e{index}", message=text_message(text, role)) for index, (role, text) in enumerate(messages, 1)]
+
+        async def rpc(command, *, method, params):
+            self.requests.append(params)
+            leaf = params.get("leafId", rows[-1]["entryId"])
+            end = next((entry["sequence"] for entry in rows if entry["entryId"] == leaf), 0)
+            sequence = int(params["cursor"]) if "cursor" in params else params.get("firstSequence", 1)
+            if "cursor" in params:
+                end = self.end
+            self.end = end
+            return page([rows[sequence - 1]], str(sequence + 1) if sequence < end else None,
+                        leafId=f"e{end}", totalMessages=end, **coordinates)
+        self.requests = []
+        return rpc
+
+    async def newest(self, rpc, count):
+        snapshot = await transcript.read(rpc, project, newest=count)
+        return snapshot.marker["firstSequence"], [entry.coordinates["entryId"] for entry in snapshot.rows]
+
+    async def test_a_range_never_starts_with_the_result_of_a_call_in_front_of_it(self):
+        rpc = self.branch(("user", "q"), ("assistant", "a"), ("toolResult", "r"), ("toolResult", "r"), ("user", "q"))
+        self.assertEqual(await self.newest(rpc, 3), (5, ["e5"]))
+        self.assertEqual(await self.newest(rpc, 4), (2, ["e2", "e3", "e4", "e5"]))
+        self.assertEqual(await self.newest(rpc, 9), (1, ["e1", "e2", "e3", "e4", "e5"]))
+        # Only results in the range: it grows until it holds their call.
+        rpc = self.branch(("user", "q"), ("assistant", "a"), ("toolResult", "r"), ("toolResult", "r"))
+        self.assertEqual(await self.newest(rpc, 1), (1, ["e1", "e2", "e3", "e4"]))
+        older = await transcript.read_before(rpc, project, "e4", 1)
+        self.assertEqual([entry.coordinates["entryId"] for entry in older.rows], ["e2", "e3"])
+
+    async def test_a_budget_keeps_the_newest_messages(self):
+        rpc = self.branch(("user", "q"), ("assistant", "x" * 900), ("toolResult", "r"), ("user", "q"), ("assistant", "y" * 900))
+        with mock.patch.object(transcript, "NEWEST_BYTES", 2000), mock.patch.object(transcript, "PAGE_BYTES", 1000):
+            self.assertEqual(await self.newest(rpc, 5), (4, ["e4", "e5"]))
+            # A message that alone exceeds a page is named, so older pages stay reachable.
+            older = await transcript.read_before(rpc, project, "e4", 5)
+            self.assertEqual([entry.coordinates["entryId"] for entry in older.rows], ["e1", "e2", "e3"])
+            self.assertEqual(older.rows[1].updates[0]["content"]["text"], "[Native message unavailable.]")
+
+    async def test_the_front_of_a_branch_has_no_older_page(self):
+        rpc = self.branch(("user", "q"), ("assistant", "a"))
+        older = await transcript.read_before(rpc, project, "e1", 5)
+        self.assertEqual((older.marker["firstSequence"], older.rows), (1, []))
+
+    async def test_a_range_is_refused_when_native_answers_for_something_else(self):
+        messages = (("user", "q"), ("assistant", "a"), ("user", "q"))
+        bindings = iter(("before",))
+
+        async def changing(command, *, method, params):
+            answer = await self.branch(*messages)(command, method=method, params=params)
+            return {**answer, "bindingId": next(bindings, "after")}
+
+        async def between_messages(command, *, method, params):
+            params = {**params, "leafId": "e3"} if "leafId" in params else params
+            return {**await rpc(command, method=method, params=params), "leafId": "model-change"}
+        rpc = self.branch(*messages)
+        for native, entry in ((changing, "e3"), (rpc, "unknown"), (between_messages, "model-change")):
+            with self.subTest(entry=entry), self.assertRaises(ProtocolError) as error:
+                await transcript.read_before(native, project, entry, 1)
+            self.assertEqual(error.exception.data, {"kind": "native_history_unavailable"})
+
+    async def test_a_branch_beyond_the_replay_limit_is_readable_in_ranges(self):
+        with mock.patch.object(transcript, "MAX_ROWS", 3):
+            rpc = self.branch(*(("user", "q"),) * 5)
+            with self.assertRaises(ProtocolError):
+                await transcript.read(rpc, project)
+            self.assertEqual(await self.newest(rpc, 2), (4, ["e4", "e5"]))
+
+    async def test_an_older_page_leaves_out_updates_without_a_call(self):
+        call = {"sessionUpdate": "tool_call", "toolCallId": "call", "title": "agent", "kind": "other", "status": "in_progress"}
+        origin = {"nativeSessionId": "native", "entryId": "assistant", "occurrence": 0}
+        notice = transcript.tagged({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "notice"}},
+                                   {"source": "adapter", "eventId": "e", "bindingId": "b", "sequence": 1})
+        nested = {"sessionUpdate": "tool_call", "toolCallId": "child:1", "title": "write", "kind": "edit", "status": "completed",
+                  "_meta": {"parentToolCallId": "call", CHILD_META: {"id": "child"}}}
+        recorded = [{**call, "_meta": {transcript.TOOL_ORIGIN_META: origin}}, notice, nested]
+        rows = [transcript.Row({"entryId": "assistant", "parentEntryId": None, "sequence": 1}, "assistant", [call])]
+        snapshot = transcript.Snapshot({"nativeSessionId": "native"}, rows)
+        found = {}
+        for older in (False, True):
+            updates = [update async for update in transcript.reconcile(
+                snapshot, records(recorded), session_id="acp", nesting=True, older=older)]
+            found[older] = [update.get("toolCallId", "notice") for update in updates]
+        self.assertEqual(found, {False: ["call", "notice", "child:1"], True: ["call", "child:1"]})
+
+    def test_an_older_page_decodes_only_the_records_of_tool_calls(self):
+        text = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": '"toolCallId"'}}
+        call = {"sessionUpdate": "tool_call", "toolCallId": "call", "title": "read"}
+        nested = {**text, "_meta": {"parentToolCallId": "call"}}
+        with contextlib.closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE events(session_id, sequence, value)")
+            db.execute("CREATE TABLE recovered_history(session_id, position, value)")
+            values = [json.dumps(update) for update in (text, call, nested)]
+            db.executemany("INSERT INTO events VALUES('acp', ?, ?)", [*enumerate(values, 1), (4, "not decoded")])
+            db.executemany("INSERT INTO recovered_history VALUES('acp', ?, ?)", [(-1, ""), *enumerate(values)])
+            found = list(history_records(db, "acp", tools_only=True))
+        self.assertEqual(found, [("recovered", 2, call), ("recovered", 3, {**nested, "_meta": {
+            "parentToolCallId": "call", ASSISTANT_ORIGIN_META: "model"}}), ("events", 2, call), ("events", 3, nested)])
+
+    def test_native_times_become_milliseconds(self):
+        for value, expected in ((1798357951.84, 1798357951840), (1798357951840, 1798357951840), (1798357951840.5, 1798357951840),
+                                (None, None), (0, None), (True, None), ("1", None), (1e15, None)):
+            self.assertEqual(transcript._milliseconds({"timestamp": value}), expected, value)
+        self.assertIsNone(transcript._milliseconds(None))

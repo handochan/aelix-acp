@@ -18,7 +18,7 @@ from aelix_acp.wire.errors import BackendError, ProtocolError
 FIXTURE = Path(__file__).with_name("fixtures") / "studio-7-d16-v1.json"
 
 
-def load_cases():
+def load_cases(fixture=FIXTURE):
     cases = {}
 
     def expand(value):
@@ -35,7 +35,7 @@ def load_cases():
             return {key: expand(item) for key, item in value.items()}
         return value
 
-    for case in json.loads(FIXTURE.read_bytes()):
+    for case in json.loads(fixture.read_bytes()):
         cases[case["id"]] = expand(case)
     return cases
 
@@ -106,7 +106,7 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fixture_hash_and_profile_ref_vectors(self):
         self.assertEqual(hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
-                         "a35b7a631f9441701f5211d2dd503c6d19e1a00ee49547b8be133e999b4f46c2")
+                         "4565a0586d188fa220fb94aea5cb8c7f00a20ec3bfbcba4d2a2f2f41cf2190f6")
         self.assertEqual(len(CASES), 137)
         for vector in CASES["profile-ref"]["vectors"]:
             ref = vector["ref"]
@@ -128,6 +128,24 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(type(path), "stat", return_value=path_stat):
             ref, source, _ = file_identity({"name": "quiet", "scope": "user", "filePath": str(path)})
         self.assertEqual((ref, source), (expected, "user:agents/quiet.md"))
+
+    def test_a_bundled_profile_keeps_its_ref_when_the_app_moves(self):
+        raw = b"---\nname: quiet\ndescription: Review only\ntools: []\n---\nReview only.\n"
+
+        def ref(scope, folder, content=raw, filename="quiet.md"):
+            path = self.root / folder / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            return file_identity({"name": "quiet", "scope": scope, "file_path": str(path)})[0]
+
+        installed = ref("bundled", "Aelix Studio.app/agents/builtin")
+        self.assertEqual(installed, CASES["profile-ref"]["vectors"][5]["ref"])
+        self.assertEqual(ref("bundled", "AppTranslocation/1A2B/d/Aelix Studio.app/agents/builtin"), installed)
+        # Its text and its file still count, and a user's or project's file still has its own path.
+        self.assertNotEqual(ref("bundled", "changed", raw + b"More.\n"), installed)
+        self.assertNotEqual(ref("bundled", "renamed", filename="other.md"), installed)
+        for scope in ("user", "project"):
+            self.assertNotEqual(ref(scope, "one"), ref(scope, "two"))
 
     async def test_show_guarded_use_and_clear(self):
         await self.assert_result("profiles-show")
