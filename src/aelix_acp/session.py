@@ -1291,6 +1291,9 @@ class Session:
     def transcript_enabled(self):
         return self.native_transcript() and transcript.offered(getattr(self.server, "client_capabilities", {}))
 
+    def transcript_pages(self):
+        return self.native_transcript() and transcript.pages_offered(getattr(self.server, "client_capabilities", {}))
+
     async def native_update(self, update, event, role):
         supported = self.native_transcript()
         coordinates = transcript.live(event, role) if supported else None

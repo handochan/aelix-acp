@@ -450,7 +450,8 @@ class Server:
         nesting = session.declares(NESTED_TOOL_CALLS)
         if session.transcript_enabled():
             snapshot = await transcript.read(
-                session.rpc, lambda message: self.native_message_updates(session, message, canonical=True))
+                session.rpc, lambda message: self.native_message_updates(session, message, canonical=True),
+                newest=transcript.NEWEST_MESSAGES if session.transcript_pages() else None)
             session.require_live_worker()
             async for update in transcript.reconcile(snapshot, recorded, session_id=session.id, nesting=nesting):
                 if session.private_host:
@@ -472,6 +473,26 @@ class Server:
                 await session.notify("session/update", {"sessionId": session.id, "update": update})
                 await asyncio.sleep(0)
         return None
+
+    async def older_history(self, session, params):
+        """The messages in front of one that the client already has, in the form of a replay."""
+        if not session.transcript_pages():
+            raise ProtocolError("Older history was not negotiated", -32601)
+        entry_id = require_string(params.get("beforeEntryId"), "beforeEntryId")
+        limit = params.get("limit", transcript.PAGE_MESSAGES)
+        if type(limit) is not int or not 1 <= limit <= transcript.MAX_PAGE_MESSAGES:
+            raise ProtocolError(f"limit must be an integer from 1 to {transcript.MAX_PAGE_MESSAGES}")
+        await session.live_history.flush()
+        recorded = [(store, sequence, display_recorded_update(update, protected=session.private_host))
+                    for store, sequence, update in history_records(self.db, session.id)]
+        page = await transcript.read_before(
+            session.rpc, lambda message: self.native_message_updates(session, message, canonical=True), entry_id, limit)
+        updates = []
+        async for update in transcript.reconcile(page, recorded, session_id=session.id,
+                                                 nesting=session.declares(NESTED_TOOL_CALLS), older=True):
+            updates.append({key: value for key, value in update.items() if key != "rawOutput"}
+                           if session.private_host else update)
+        return {**page.marker, "updates": updates}
 
     async def fork_head(self, params):
         parent = require_string(params.get("sessionId"), "sessionId")
@@ -704,7 +725,7 @@ class Server:
                                                     **({manual_approval.META_KEY: manual_approval.VERSION}
                                                        if self.manual_approval_enabled else {}),
                                                     **({host_bytes.META_KEY: {"version": 1}} if self.host_bytes else {}),
-                                                    transcript.META: transcript.VERSION,
+                                                    transcript.META: transcript.PAGES,
                                                     "aelix/errors": {"sessionLocked": SESSION_LOCKED, "turnFailedAfterDispatch": TURN_FAILED_AFTER_DISPATCH}}},
                     "_meta": {"aelix/control": {"version": 1, "methods": ["_aelix/capabilities", "_aelix/manage"],
                               "clientActionCapability": "aelix/clientActions"},
@@ -881,6 +902,8 @@ class Server:
                 await session.recover_after_compaction()
                 result = await session.controls.set(config_id, value)
             return result if method == "session/set_config_option" else {}
+        if method == transcript.PAGE:
+            return await self.older_history(self.session(params), params)
         if method == "_aelix/capabilities":
             session = self.session(params)
             return {"version": 1, "runtime": session.controls.capabilities,

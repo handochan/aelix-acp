@@ -212,7 +212,8 @@ its content or a terminal result. A valid empty snapshot has
 `totalMessages: 0`; a damaged but readable native path sets `recovered: true`.
 
 The adapter advertises support in `agentCapabilities._meta["aelix/transcript"]`
-as `{"version":1}`. The native `v0.1.1` release includes aelix-ai #655 and offers
+as `{"version":1,"pages":1}`. The `pages` field belongs to
+[long sessions](#long-sessions). The native `v0.1.1` release includes aelix-ai #655 and offers
 `transcript/list` on eligible writer-owned CLI-RPC bindings. Host #4 requires
 both the adapter offer and the session capability to apply replay.
 
@@ -293,6 +294,61 @@ cancelled display content can differ in the active conversation after
 reconstruction. The archive preserves the original representation.
 
 The native pin and Host #4 integration are coordinated under Studio D16.
+
+### Long sessions
+
+A complete replay of a long session is slow, and beyond 64 MiB or 65,536
+messages it fails. A client that offers
+`clientCapabilities._meta["aelix/transcript"] = {"version":1,"pages":1}` gets the
+newest part instead and asks for the rest when it needs it.
+
+`session/load` then replays about the last 1,000 messages of the selected
+branch, or fewer when they exceed 16 MiB. A shorter branch is replayed
+completely. The marker names the first replayed message in `firstSequence`, so
+the replay covers `firstSequence` to `totalMessages`:
+
+```json
+{"_meta": {"aelix/transcript": {
+  "version": 1, "nativeSessionId": "native-123", "leafId": "0000bb80", "firstSequence": 47002,
+  "totalMessages": 48000, "totalFrames": 1332, "recovered": false
+}}}
+```
+
+`_aelix/transcript/page` returns the messages in front of one that the client
+already has. `limit` is 1 to 500 messages and defaults to 200. It also works
+while a turn is running.
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"_aelix/transcript/page",
+ "params":{"sessionId":"acp-session","beforeEntryId":"0000b79a","limit":200}}
+```
+
+```json
+{"version":1,"nativeSessionId":"native-123","firstSequence":46802,"updates":[]}
+```
+
+`updates` holds the same objects as the `update` of a replayed `session/update`,
+in order, up to the message right before `beforeEntryId`. The history ends when
+`firstSequence` is 1. The ancestors of an entry never change, so a page stays
+valid while the session continues, and also after it moved to another branch.
+An unknown entry is `native_history_unavailable`.
+
+- A part never starts with a tool result: a result comes with its call. A part
+  can therefore hold a few messages less than the limit, or more when a single
+  call has more results than the limit.
+- A page holds at most 4 MiB and drops its oldest messages first. A message that
+  exceeds this alone is replaced by `[Native message unavailable.]`.
+- Tool card IDs are unambiguous within one part. Two parts can hold cards with
+  the same raw ID. The durable key of a card is its entry.
+- Adapter updates without a call of their own come with the load. A page holds
+  only the updates that belong to its calls.
+- With `pages`, replayed coordinates carry `timestamp`, the time of the native
+  message in milliseconds, where native stored one.
+
+`scripts/make_long_session.py` writes a synthetic session of 48,000 messages in
+about 117 MB, the acceptance case of
+[aelix-studio #8](https://github.com/handochan/aelix-studio/issues/8).
+[Product validation](product-validation.md#long-sessions) has the measurements.
 
 ## HEAD fork
 
