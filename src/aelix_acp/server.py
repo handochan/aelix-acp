@@ -37,9 +37,10 @@ from .wire.transport import decode_frame, encode_frame, ErrorReplies, InvalidFra
 from .runtime.extensions import run_extension_action, require_consent
 from .runtime.leases import acquire as acquire_lease
 from .runtime.leases import lease_path
-from .runtime import (forks, host_bytes, image_inputs, manual_approval, native_history, profile_reselection, session_lock,
+from .runtime import (forks, host_bytes, manual_approval, native_history, profile_reselection, session_lock,
                       session_relay, transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
+from .runtime.image_inputs import visible as visible_images
 
 from .session import CONCURRENT_CONTROLS, LONG_CONTROLS, Session, text_content, tool_call
 from .wire.errors import session_changing
@@ -412,7 +413,7 @@ class Server:
         kind = "user_message_chunk" if role == "user" else "agent_message_chunk"
         has_text = False
         blocks, marker = native_history.content_blocks(message), None
-        if canonical and session.private_host and (shown := image_inputs.visible(message, position or {})) is not None:
+        if canonical and session.private_host and (shown := visible_images(message, position or {})) is not None:
             blocks, marker = shown
         for block in blocks:
             block_type = block.get("type")
@@ -818,9 +819,9 @@ class Server:
                         db.execute("DELETE FROM preferences WHERE session_id=?", (session_id,))
                         db.execute("DELETE FROM sessions WHERE id=?", (session_id,))
                         db.execute("DELETE FROM events WHERE session_id=?", (session_id,))
+                        db.execute("DELETE FROM image_inputs WHERE session_id=?", (session_id,))
                         db.execute("DELETE FROM recovered_history WHERE session_id=?", (session_id,))
                         db.execute("DELETE FROM turns WHERE session_id=?", (session_id,))
-                        db.execute("DELETE FROM image_inputs WHERE session_id=?", (session_id,))
 
                     await write_store(self.args.state_dir, delete_records)
                     if live is not None and self.sessions.get(session_id) is live:

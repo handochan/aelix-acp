@@ -205,7 +205,9 @@ are emitted in order. One assistant entry can contain text, thoughts and tool
 calls. A result is a separate `toolResult` entry, projected to the related
 card's terminal `tool_call_update`. Every native entry has at least one
 update, including empty or unencodable rows. Image blocks use display
-placeholders. Bounded display projections can omit oversized tool inputs or
+placeholders. On a Host connection, images that arrived during a run use the
+block in [Running images](running-images.md#outcome-after-a-reload-and-images-in-the-history)
+instead. Bounded display projections can omit oversized tool inputs or
 results. The same snapshot replays the same keys and order on each load. One
 load includes each logical entry once, even where ACP had already recorded
 its content or a terminal result. A valid empty snapshot has
@@ -224,7 +226,8 @@ from the completed snapshot marker, which appears only after canonical replay.
 When both the offer and per-session native capability are present, assistant
 and tool stream updates carry live metadata when native supplies it. ACP emits
 live user chunks with their end receipt so the host can associate the submitted
-input with its stored message. A live delta and its later settlement look like this:
+input with its stored message. Only a message with images from a run also has a
+`messageId`, which lets the Host add it to the running turn. A live delta and its later settlement look like this:
 
 ```json
 {
