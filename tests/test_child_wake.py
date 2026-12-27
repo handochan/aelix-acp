@@ -234,7 +234,7 @@ class RoundTests(WakeCase):
                     await rig.until(lambda: len(wake.round.callers) == 2, "the second caller")
                 first = await self.drain(rig, key, {**RAN, "remaining": remaining}, during=join)
                 self.assertEqual(await joined[0], first)
-                await rig.until(lambda: wake.key not in (None, key), "the next wake")
+                await rig.until(lambda: len(rig.relayed("children/notice")) == 2, "the next wake")
                 await rig.settle_quietly()
                 order = ["answer" if "result" in message else "key" for peer, message in rig.log if peer == "host"
                          and (message.get("result", {}).get("started") or message.get("method") == NOTICE)]
@@ -249,6 +249,8 @@ class RoundTests(WakeCase):
                 rig = await self.armed()
                 sent = len(rig.relayed("children/notice"))
                 await self.drain(rig, rig.names[FIRST_WAKE], answer)
+                if armed:
+                    await rig.until(lambda: len(rig.relayed("children/notice")) > sent, "the next wake")
                 await rig.settle_quietly()
                 self.assertEqual(len(rig.relayed("children/notice")) - sent, int(armed))
                 self.assertEqual(rig.binding().wake.key is not None, armed)
@@ -399,8 +401,12 @@ class LifetimeTests(WakeCase):
         with patch("asyncio.create_subprocess_exec", primed):
             await rig.open()
         rig.workers[0].say(QUEUED)
+
+        def direct():
+            return len([m for _, m in rig.log if m.get("method") == "_aelix/notice"])
+        await rig.until(lambda: direct() == 2, "both notices")
         await rig.settle_quietly()
-        self.assertEqual(len([m for _, m in rig.log if m.get("method") == "_aelix/notice"]), 2)
+        self.assertEqual(direct(), 2)
         self.assertEqual((rig.relayed("children/notice"), await self.ask(rig, NOTICES, {"requestId": wake_key()})),
                          ([], -33102))
 
