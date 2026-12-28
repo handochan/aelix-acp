@@ -1,8 +1,12 @@
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from aelix_acp.wire.errors import ProtocolError
@@ -35,6 +39,36 @@ class FramingTests(unittest.TestCase):
         for frame in [{"id": "x"}, {"id": "x", "result": {}, "error": {}}]:
             with self.assertRaises(ProtocolError):
                 decode_frame(json.dumps({"jsonrpc": "2.0", **frame}).encode())
+
+
+class NewStoreTests(unittest.TestCase):
+    """Studio starts two adapters for one new chat; in a new home both create the store."""
+
+    def hold_new_store(self, directory):
+        other = sqlite3.connect(Path(directory) / "sessions.sqlite3", isolation_level=None, check_same_thread=False)
+        self.addCleanup(other.close)
+        other.execute("BEGIN IMMEDIATE")
+        other.execute("CREATE TABLE another_adapter (id)")
+        return other
+
+    def test_waits_for_another_adapter_that_creates_the_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            other = self.hold_new_store(directory)
+            release = threading.Timer(0.3, other.execute, ("COMMIT",))
+            release.start()
+            with closing(open_store(directory)) as db:
+                release.join()
+                self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+                self.assertIsNone(begin_turn(db, "s", "request"))
+            other.close()
+
+    def test_reports_a_store_that_stays_locked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            other = self.hold_new_store(directory)
+            with mock.patch("aelix_acp.runtime.store.WRITE_TIMEOUT", 0.1), self.assertRaisesRegex(
+                    sqlite3.OperationalError, "locked"):
+                open_store(directory)
+            other.close()
 
 
 class StoreTests(unittest.TestCase):

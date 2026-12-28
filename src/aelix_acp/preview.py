@@ -1,6 +1,6 @@
-"""Self-contained snapshot of a generated Analytics run page for AionUi.
+"""Self-contained snapshot of a generated Analytics run page, made on request.
 
-AionUi's HTML preview does not resolve the report's relative asset URLs. Bundle
+A viewer that opens a single HTML file cannot load the report's relative assets. Bundle
 only project-local assets into a NEW page, preserving the source report bytes.
 No server is started and no remote assets are fetched.
 """
@@ -80,7 +80,7 @@ def bundle_run(project, run_id):
     digest = hashlib.sha256(original).hexdigest()
     page = page.replace("</head>", f'<meta name="aelix-acp-source-sha256" content="{digest}"></head>')
     banner = ('<div style="padding:12px;background:#eef4ff;color:#173052;font:14px system-ui">'
-              'AionUi preview snapshot · 원본 실행 기록과 코드 해시는 아래에 보존됩니다. '
+              'Preview snapshot · 원본 실행 기록과 코드 해시는 아래에 보존됩니다. '
               '전체 보고서 탐색은 원본 workspace/index.html을 사용하세요.</div>')
     page = re.sub(r'(<body\b[^>]*>)', lambda m: m[1] + banner, page, count=1)
     if 'class="plotly-chart"' in page:

@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 from threading import Event
-from time import monotonic
+from time import monotonic, sleep
 
 from ..stdio import write_diagnostic
 from ..wire.errors import ProtocolError
@@ -22,6 +22,24 @@ PROMPT_FAILURE_TEXT = "Request failed."
 ASSISTANT_ORIGIN_META = "aelix/assistantOrigin"  # SQLite only
 
 
+def _use_wal(db: sqlite3.Connection) -> None:
+    """Switch the store to WAL, waiting as long as any other write may wait.
+
+    Studio starts two adapters for one new chat. In a new home both make this switch, and SQLite
+    answers the later one "database is locked" at once: its busy timeout does not cover this statement.
+    """
+    deadline = monotonic() + WRITE_TIMEOUT
+    while True:
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if not _write_busy(exc) or monotonic() >= deadline:
+                db.close()
+                raise
+            sleep(0.02)
+
+
 def open_store(directory: str) -> sqlite3.Connection:
     root = Path(directory).expanduser()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -30,7 +48,7 @@ def open_store(directory: str) -> sqlite3.Connection:
         raise ValueError("Session database must not be a symbolic link")
     db = sqlite3.connect(filename, timeout=WRITE_TIMEOUT)
     os.chmod(filename, 0o600)
-    db.execute("PRAGMA journal_mode=WAL")
+    _use_wal(db)
     db.execute("PRAGMA synchronous=FULL")
     db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, cwd TEXT, profile TEXT, file TEXT, title TEXT, updated INTEGER)")
     db.execute("CREATE TABLE IF NOT EXISTS pending_forks (session_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, native_id TEXT NOT NULL, file TEXT NOT NULL)")

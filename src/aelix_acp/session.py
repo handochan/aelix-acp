@@ -59,6 +59,8 @@ NATIVE_ROUTE_ARGUMENTS = frozenset({
     "--provider", "--model", "--api-key", "--require-registration-route",
 })
 NATIVE_SESSION_SELECTORS = ("model", "thinking_level")
+# Native's whole reply to /compact while the conversation is still short.
+NOTHING_TO_COMPACT = "Nothing to compact"
 # Native requests that never change the runtime (aelix-ai rpc/control.py
 # CLASSIC_READ_ONLY and READ_ONLY_METHODS). Anything else sent during a turn
 # may have started work, so a later failure must not be replayed.
@@ -260,6 +262,7 @@ class Session:
         self.fork_peer_lease = None
         self.index_snapshot = None
         self.client_mcp = []  # Runtime-only: server URLs, environment and headers may contain credentials.
+        self.delegating = False  # Whether the running worker was started with delegation.
         self.instructions = None  # Runtime-only: the client sends them with every new, load and fork.
         self.opening_profile = None  # session/new only: applied and recorded before the session's first save.
         self.state = {}
@@ -286,7 +289,6 @@ class Session:
         self._pending_extension_change = None
         self._known_failures = None  # Set while an extension change is verified (ManagedExtensions.verify_start).
         self.restore_launch_preferences()
-        self.analytics_project = Path(cwd) if (Path(cwd) / "analytics.json").is_file() else None
 
     def restore_launch_preferences(self, preferences=None):
         if preferences is None:
@@ -369,7 +371,8 @@ class Session:
                 *instruction_arguments(self.instructions, self.socket_dir)]
         if self.startup_lock is not None:
             args += [f"{session_lock.WRITER_FLAG}=studio", f"{session_lock.ERROR_FLAG}={self.startup_lock.nonce}"]
-        args += ["--agents" if self.agents_enabled else "--no-agents"]
+        self.delegating = self.may_delegate
+        args += ["--agents" if self.delegating else "--no-agents"]
         if self.trust_project is not None:
             args += ["--approve" if self.trust_project else "--deny"]
         explicit_extensions = []
@@ -726,6 +729,15 @@ class Session:
         self.studio_resources.invalidate_pages()
         return result
 
+    @property
+    def may_delegate(self):
+        """Delegation as chosen, but never beside MCP servers of the client.
+
+        Native 0.1.1 forgets the tools of these servers when its `agent` tool registers itself again: at the
+        first prompt of a worker, and after every change of the agent profiles.
+        """
+        return self.agents_enabled and not self.client_mcp
+
     async def configure_mcp(self, servers, *, before_write=None):
         before = await self.rpc("aelix_control", method="resources/list", params={})
         active = before.get("activeTools", [])
@@ -855,9 +867,10 @@ class Session:
                 await self.context.finish_compaction("unknown")
                 raise after_dispatch(ProtocolError("Aelix compaction outcome is unknown after the deadline", -32603,
                                                    error.data)) from error
-            await self.context.finish_compaction("failed")
+            nothing = isinstance(error, BackendError) and error.data["command"] == "compact" and str(error) == NOTHING_TO_COMPACT
+            await self.context.finish_compaction("completed" if nothing else "failed")
             await self.publish_context_usage()
-            if isinstance(error, BackendError) and error.data["command"] == "compact" and str(error) == "Nothing to compact":
+            if nothing:
                 # Pinned native reports this explicit no-op before starting the
                 # summary. Complete the ACP turn so the host keeps its prelude.
                 await self.update({"sessionUpdate": "agent_message_chunk",
@@ -1051,8 +1064,10 @@ class Session:
         elif is_native_session_locked(event.get("error", "")):
             future.set_exception(session_locked(self.id, "native"))
             return
-        detail = "Native RPC failed" if self.private_host else str(event.get("error", "RPC failed"))
-        error = BackendError(detail, event.get("command", "unknown"))
+        command, detail = event.get("command", "unknown"), str(event.get("error", "RPC failed"))
+        if self.private_host and (command, detail) != ("compact", NOTHING_TO_COMPACT):
+            detail = "Native RPC failed"
+        error = BackendError(detail, command)
         error.studio_tool_lock = tool_lock_key(event.get("error"))
         operation = self.studio_resources.selection_operation
         if operation is not None and operation.reply is future:
@@ -1110,19 +1125,6 @@ class Session:
                 if meta := self.subagents.meta(call_id):
                     update["_meta"] = meta
                 await self.native_update(update, event, "toolResult")
-                if kind.endswith("end") and not failed:
-                    details = result.get("details") or {}
-                    if name == "analytics_init" and details.get("project"):
-                        self.analytics_project = Path(details["project"])
-                    if name == "analytics_run" and self.analytics_project and details.get("run", {}).get("status") == "ok":
-                        from .preview import bundle_run
-                        try:
-                            preview = await asyncio.to_thread(bundle_run, self.analytics_project, details["run"]["id"])
-                            await self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
-                                "text": f"\n[AionUi 분석 미리보기]({preview})\n"}})
-                        except (OSError, ValueError) as exc:
-                            detail = type(exc).__name__ if self.private_host else str(exc)
-                            write_diagnostic(f"[aelix-acp] Standalone preview unavailable: {detail}")
         elif kind == "message_end":
             message = event.get("message") or {}
             error = message.get("errorMessage") or message.get("error_message")

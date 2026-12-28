@@ -86,6 +86,7 @@ Windows와 보유자를 확인할 수 없는 경우에는 `null`을 전달합니
 
 `--max-sessions` 기본 16, `--turn-timeout`·`--command-timeout` 기본 600초입니다.
 시간 제한 0은 무제한입니다. `--enable-agents`는 새 세션의 native 위임 기본값입니다.
+클라이언트가 MCP 서버를 준 세션에서는 위임이 꺼집니다. native 0.1.1은 둘을 함께 쓰면 이 서버들의 도구를 잃습니다.
 
 ## 권한과 실행 환경
 
@@ -161,9 +162,12 @@ v0.2.2 host는 이런 턴을 한 번 다시 보냅니다. 응답을 잃은 뒤 �
 
 ## Analytics 미리보기
 
-기존 보고서 원본을 유지하고 성공한 `analytics_run`에 대해
+`analytics_run`의 결과는 도구 결과로만 전달합니다. 어댑터는 대화에 글을 더하거나 프로젝트에
+파일을 쓰지 않습니다. 보고서 원본은 Studio 데스크톱 앱의 미리보기로 엽니다.
+
+파일 하나로 된 스냅샷이 필요하면 아래 명령을 직접 실행합니다. 보고서 원본은 그대로 두고
 `workspace/aion-preview/<run-id>.html`을 만듭니다. CSS와 공식 Plotly basic 3.7.0을
-포함하는 스냅샷이며 bar/pie/scatter와 1MB 출력 예산을 지원합니다.
+포함하며 bar/pie/scatter와 1MB 출력 예산을 지원합니다.
 이 예산은 어댑터의 스냅샷 제한입니다. Studio의 미리보기 크기 설정·상대 자산
 로드·브라우저 렌더링은 별도로 확인해야 합니다. Plotly MIT 고지는 보존합니다.
 
