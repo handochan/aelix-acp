@@ -86,6 +86,7 @@ Windows와 보유자를 확인할 수 없는 경우에는 `null`을 전달합니
 
 `--max-sessions` 기본 16, `--turn-timeout`·`--command-timeout` 기본 600초입니다.
 시간 제한 0은 무제한입니다. `--enable-agents`는 새 세션의 native 위임 기본값입니다.
+클라이언트가 MCP 서버를 준 세션에서는 위임이 꺼집니다. native 0.1.1은 둘을 함께 쓰면 이 서버들의 도구를 잃습니다.
 
 ## 권한과 실행 환경
 

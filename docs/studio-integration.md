@@ -916,7 +916,7 @@ defines both the launcher snapshot and the versioned ACP management actions.
 | `agents/list` / `agents/show` | `{}` / `{name}` | Native profiles and diagnostics |
 | `agents/use` | `{name}` | Native name-based selection. `--none` clears. |
 | `agents/run` | `{name,task,allowProject?}` | Native delegation, enabled explicitly |
-| `agents/enable` | `{enabled:bool}` | Consent + restart |
+| `agents/enable` | `{enabled:bool}` | Consent + restart. `true` is refused with `delegation_excludes_mcp` while the client's MCP servers are set |
 | `workspace/trust` | `{trusted:bool}` | Consent + restart |
 | `children/list` | `{}` | `{epoch, children:[row]}`: native's live and recently ended delegated children |
 | `children/events` | `{id, afterSeq?}` | Native's kept frames of one child after the cursor |
@@ -954,6 +954,15 @@ does not provide a terminal-widget-to-web editor converter.
 
 Client MCP servers use the native namespace `acp_NAME`, with tools named
 `acp_NAME__TOOL`. Use returned tool names unchanged for tool selection.
+
+A session with client MCP servers has no `agent` tool, even with
+`--enable-agents`. Native 0.1.1 forgets the tools of these servers when the
+`agent` tool registers itself again, at the first prompt of a worker and after
+every change of the agent profiles. The adapter therefore starts the worker with
+`--no-agents`, and `mcp/configure` restarts an idle worker when servers appear or
+the last one goes. The choice made by `agents/enable` or `--enable-agents` stays
+and applies again without servers. Servers from Aelix's own `mcp.json` are not
+affected.
 
 ## Agent-to-client actions
 

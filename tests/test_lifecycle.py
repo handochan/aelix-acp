@@ -1,5 +1,6 @@
 """Real OS-process checks without provider calls or user credentials."""
 import asyncio
+import contextlib
 import json
 import os
 from support import process_alive
@@ -177,6 +178,23 @@ class ProcessTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await session.close()
             server.db.close()
+
+    async def test_client_mcp_servers_start_the_worker_without_delegation(self):
+        self.child.write_text(FAKE_CHILD.replace('Path("child.pid")', 'Path("child.args").write_text(json.dumps(sys.argv))\nPath("child.pid")', 1), encoding='utf-8')
+        for servers, flag in (([], "--agents"), ([{"name": "fixture", "command": sys.executable, "args": []}], "--no-agents")):
+            with self.subTest(flag):
+                server, session = self.in_process(flag)
+                server.args.enable_agents = True
+                session.agents_enabled, session.client_mcp = True, servers
+                try:
+                    with contextlib.suppress(ProtocolError):  # The fake child has no MCP support.
+                        await session.start()
+                    argv = json.loads((self.root / "child.args").read_text())
+                    self.assertEqual([value for value in argv if value in ("--agents", "--no-agents")], [flag])
+                    self.assertTrue(session.agents_enabled)  # The choice itself stays, for a start without servers.
+                finally:
+                    await session.close()
+                    server.db.close()
 
     async def test_an_earlier_lock_refusal_does_not_label_a_later_startup_failure(self):
         server, session = self.in_process("restarted")

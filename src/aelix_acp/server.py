@@ -1010,6 +1010,9 @@ class Server:
                     enabled = arguments.get("enabled")
                     if type(enabled) is not bool:
                         raise ProtocolError("enabled must be a boolean")
+                    if enabled and session.client_mcp:
+                        raise ProtocolError("Remove this session's MCP servers before turning agent delegation on",
+                                            -32004, {"kind": "delegation_excludes_mcp"})
                     await require_consent(self, session, "Change agent delegation", {"enabled": enabled})
                     await session.restart(agents_enabled=enabled)
                     return {"enabled": enabled}
@@ -1034,6 +1037,9 @@ class Server:
                 else:
                     result = await session.rpc("aelix_control", method=action, params=arguments,
                         _timeout=(getattr(self.args, "command_timeout", 600) or None) if action in LONG_CONTROLS else 60)
+                if action == "mcp/configure" and session.delegating != session.may_delegate:
+                    await session.restart()
+                    result = await session.rpc("aelix_control", method="mcp/status", params={})
                 if action == "tools/set_active":
                     session.active_tools = result["activeTools"]
                     session.studio_resources.invalidate_pages()

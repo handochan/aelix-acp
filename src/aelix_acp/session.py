@@ -260,6 +260,7 @@ class Session:
         self.fork_peer_lease = None
         self.index_snapshot = None
         self.client_mcp = []  # Runtime-only: server URLs, environment and headers may contain credentials.
+        self.delegating = False  # Whether the running worker was started with delegation.
         self.instructions = None  # Runtime-only: the client sends them with every new, load and fork.
         self.opening_profile = None  # session/new only: applied and recorded before the session's first save.
         self.state = {}
@@ -369,7 +370,8 @@ class Session:
                 *instruction_arguments(self.instructions, self.socket_dir)]
         if self.startup_lock is not None:
             args += [f"{session_lock.WRITER_FLAG}=studio", f"{session_lock.ERROR_FLAG}={self.startup_lock.nonce}"]
-        args += ["--agents" if self.agents_enabled else "--no-agents"]
+        self.delegating = self.may_delegate
+        args += ["--agents" if self.delegating else "--no-agents"]
         if self.trust_project is not None:
             args += ["--approve" if self.trust_project else "--deny"]
         explicit_extensions = []
@@ -725,6 +727,15 @@ class Session:
             raise
         self.studio_resources.invalidate_pages()
         return result
+
+    @property
+    def may_delegate(self):
+        """Delegation as chosen, but never beside MCP servers of the client.
+
+        Native 0.1.1 forgets the tools of these servers when its `agent` tool registers itself again: at the
+        first prompt of a worker, and after every change of the agent profiles.
+        """
+        return self.agents_enabled and not self.client_mcp
 
     async def configure_mcp(self, servers, *, before_write=None):
         before = await self.rpc("aelix_control", method="resources/list", params={})
