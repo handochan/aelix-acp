@@ -59,6 +59,8 @@ NATIVE_ROUTE_ARGUMENTS = frozenset({
     "--provider", "--model", "--api-key", "--require-registration-route",
 })
 NATIVE_SESSION_SELECTORS = ("model", "thinking_level")
+# Native's whole reply to /compact while the conversation is still short.
+NOTHING_TO_COMPACT = "Nothing to compact"
 # Native requests that never change the runtime (aelix-ai rpc/control.py
 # CLASSIC_READ_ONLY and READ_ONLY_METHODS). Anything else sent during a turn
 # may have started work, so a later failure must not be replayed.
@@ -854,9 +856,10 @@ class Session:
                 await self.context.finish_compaction("unknown")
                 raise after_dispatch(ProtocolError("Aelix compaction outcome is unknown after the deadline", -32603,
                                                    error.data)) from error
-            await self.context.finish_compaction("failed")
+            nothing = isinstance(error, BackendError) and error.data["command"] == "compact" and str(error) == NOTHING_TO_COMPACT
+            await self.context.finish_compaction("completed" if nothing else "failed")
             await self.publish_context_usage()
-            if isinstance(error, BackendError) and error.data["command"] == "compact" and str(error) == "Nothing to compact":
+            if nothing:
                 # Pinned native reports this explicit no-op before starting the
                 # summary. Complete the ACP turn so the host keeps its prelude.
                 await self.update({"sessionUpdate": "agent_message_chunk",
@@ -1050,8 +1053,10 @@ class Session:
         elif is_native_session_locked(event.get("error", "")):
             future.set_exception(session_locked(self.id, "native"))
             return
-        detail = "Native RPC failed" if self.private_host else str(event.get("error", "RPC failed"))
-        error = BackendError(detail, event.get("command", "unknown"))
+        command, detail = event.get("command", "unknown"), str(event.get("error", "RPC failed"))
+        if self.private_host and (command, detail) != ("compact", NOTHING_TO_COMPACT):
+            detail = "Native RPC failed"
+        error = BackendError(detail, command)
         error.studio_tool_lock = tool_lock_key(event.get("error"))
         operation = self.studio_resources.selection_operation
         if operation is not None and operation.reply is future:
