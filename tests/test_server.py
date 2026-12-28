@@ -894,22 +894,23 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ProtocolError, "Unsupported value"):
             await self.server.dispatch("session/set_model", {"sessionId": self.session.id, "modelId": "other/model"})
 
-    async def test_analytics_result_emits_a_separate_preview_link(self):
-        root = Path(self.tmp.name)
+    async def test_analytics_run_adds_no_message_and_writes_nothing_into_the_project(self):
+        root = Path(self.tmp.name)/'project'
         source = root/'workspace/runs/fixture.html'
         source.parent.mkdir(parents=True)
-        original = '<html><head></head><body>Recorded result</body></html>'
-        source.write_text(original, encoding="utf-8")
-        self.session.analytics_project = root
-        await self.session.event({"type":"tool_execution_end", "tool_call_id":"t3", "tool_name":"analytics_run",
-            "result":{"content":[{"type":"text","text":"analytics_run: ok"}],
-                      "details":{"run":{"id":"fixture","status":"ok"}}}})
-        preview = root/'workspace/aion-preview/fixture.html'
-        self.assertTrue(preview.is_file())
-        self.assertEqual(source.read_text(encoding="utf-8"), original)
-        rendered = "".join(event["params"]["update"]["content"]["text"] for event in self.events
-                           if event["params"]["update"]["sessionUpdate"] == "agent_message_chunk")
-        self.assertIn(str(preview.resolve()), rendered)
+        source.write_text('<html><head></head><body>Recorded result</body></html>', encoding="utf-8")
+        (root/'analytics.json').write_text('{}', encoding="utf-8")
+        def project_files():
+            return {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
+        before, sent = project_files(), len(self.events)
+        for name, details in (("analytics_init", {"project": str(root)}),
+                              ("analytics_run", {"run": {"id": "fixture", "status": "ok"}})):
+            await self.session.event({"type":"tool_execution_end", "tool_call_id":name, "tool_name":name,
+                "result":{"content":[{"type":"text","text":f"{name}: ok"}], "details":details}})
+        updates = [event["params"]["update"] for event in self.events[sent:]]
+        self.assertEqual([(item["sessionUpdate"], item.get("toolCallId"), item.get("status")) for item in updates],
+                         [("tool_call_update", "analytics_init", "completed"), ("tool_call_update", "analytics_run", "completed")])
+        self.assertEqual(project_files(), before)
 
     async def test_missing_analytics_extension_does_not_silently_become_coding(self):
         self.server.args.profile = 'analytics'

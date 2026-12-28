@@ -286,7 +286,6 @@ class Session:
         self._pending_extension_change = None
         self._known_failures = None  # Set while an extension change is verified (ManagedExtensions.verify_start).
         self.restore_launch_preferences()
-        self.analytics_project = Path(cwd) if (Path(cwd) / "analytics.json").is_file() else None
 
     def restore_launch_preferences(self, preferences=None):
         if preferences is None:
@@ -1110,19 +1109,6 @@ class Session:
                 if meta := self.subagents.meta(call_id):
                     update["_meta"] = meta
                 await self.native_update(update, event, "toolResult")
-                if kind.endswith("end") and not failed:
-                    details = result.get("details") or {}
-                    if name == "analytics_init" and details.get("project"):
-                        self.analytics_project = Path(details["project"])
-                    if name == "analytics_run" and self.analytics_project and details.get("run", {}).get("status") == "ok":
-                        from .preview import bundle_run
-                        try:
-                            preview = await asyncio.to_thread(bundle_run, self.analytics_project, details["run"]["id"])
-                            await self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
-                                "text": f"\n[AionUi 분석 미리보기]({preview})\n"}})
-                        except (OSError, ValueError) as exc:
-                            detail = type(exc).__name__ if self.private_host else str(exc)
-                            write_diagnostic(f"[aelix-acp] Standalone preview unavailable: {detail}")
         elif kind == "message_end":
             message = event.get("message") or {}
             error = message.get("errorMessage") or message.get("error_message")
