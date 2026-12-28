@@ -895,11 +895,11 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             await self.server.dispatch("session/set_model", {"sessionId": self.session.id, "modelId": "other/model"})
 
     async def test_analytics_run_adds_no_message_and_writes_nothing_into_the_project(self):
-        root = Path(self.tmp.name)
-        (root/'analytics.json').write_text('{}', encoding="utf-8")
+        root = Path(self.tmp.name)/'project'
         source = root/'workspace/runs/fixture.html'
         source.parent.mkdir(parents=True)
         source.write_text('<html><head></head><body>Recorded result</body></html>', encoding="utf-8")
+        (root/'analytics.json').write_text('{}', encoding="utf-8")
         def project_files():
             return {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
         before, sent = project_files(), len(self.events)
