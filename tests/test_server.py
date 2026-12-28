@@ -549,6 +549,38 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             await self.session.prompt([{"type": "text", "text": "/compact"}])
         self.assertEqual(self.context_updates("tool_call_update")[-1]["status"], "failed")
 
+    async def test_protected_host_learns_that_there_is_nothing_to_compact_and_no_other_native_text(self):
+        """The protected Studio host got "Native RPC failed" for this harmless answer, and so a failed turn."""
+        session, replies = self.session, []
+
+        class Input:
+            def write(self, raw):
+                request = json.loads(raw)
+                reply = {"command": request["type"], "success": True, "data": {}}
+                if request["type"] == "compact":
+                    reply = {"command": "compact", "success": False, "error": replies.pop(0)}
+                session.complete_rpc(session.pending[request["id"]], reply, None)
+
+            async def drain(self):
+                pass
+
+        session.proc = SimpleNamespace(stdin=Input(), returncode=None)
+        blocks = [{"type": "text", "text": "/compact"}]
+        for private in (False, True):
+            with self.subTest(private=private):
+                session.private_host = private
+                self.events.clear()
+                replies[:] = ["Nothing to compact"]
+                self.assertEqual(await session.prompt(blocks), {"stopReason": "end_turn"})
+                self.assertEqual([update["content"]["text"] for update in self.context_updates("agent_message_chunk")],
+                                 ["Nothing to compact"])
+                self.assertEqual(self.context_updates("tool_call_update")[-1]["status"], "failed")
+                for text in ("Nothing to compact in /private/notes.md", "Summarization failed: fixture-secret"):
+                    replies[:] = [text]
+                    with self.assertRaises(ProtocolError) as caught:
+                        await session.prompt(blocks)
+                    self.assertEqual(str(caught.exception), "Native RPC failed" if private else text)
+
     async def test_compaction_deadline_sends_native_abort_before_returning(self):
         calls = []
         session = self.session

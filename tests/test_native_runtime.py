@@ -881,11 +881,15 @@ def setup(api):
         self.assertEqual(self.context_updates("usage_update")[-1], known)
 
     async def test_compaction_with_no_history_reports_no_work_without_a_model_request(self):
-        self.assertEqual(await self.prompt("/compact"), {"stopReason": "end_turn"})
-        self.assertEqual(self.model_requests, [])
-        self.assertIn("Nothing to compact", self.client.text())
-        progress = self.context_updates("tool_call_update")[-1]
-        self.assertEqual(progress["_meta"]["aelix/compaction"], {"reason": "manual", "state": "failed"})
+        for protected in (False, True):
+            with self.subTest(protected=protected):
+                if protected:
+                    await self.open_protected_provider_session()
+                self.assertEqual(await self.prompt("/compact"), {"stopReason": "end_turn"})
+                self.assertEqual(self.model_requests, [])
+                self.assertIn("Nothing to compact", self.client.text())
+                progress = self.context_updates("tool_call_update")[-1]
+                self.assertEqual(progress["_meta"]["aelix/compaction"], {"reason": "manual", "state": "failed"})
 
     async def test_first_resource_write_recovers_worker_after_compaction_deadline(self):
         project = self.root / ".aelix"
