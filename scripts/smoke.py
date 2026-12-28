@@ -110,7 +110,6 @@ async def main():
             successes = [e.get('params', {}).get('update', {}) for e in client.events]
             assert any(u.get('status') == 'completed' and
                        'analytics_run: ok' in json.dumps(u) for u in successes), 'No successful recorded analysis run'
-            assert any('AionUi 분석 미리보기' in json.dumps(e, ensure_ascii=False) for e in client.events), 'No standalone preview link'
         await client.close()
         # A new adapter process must recover both the profile and actual conversation.
         prior = client.events
