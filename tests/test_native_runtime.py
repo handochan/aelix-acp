@@ -373,6 +373,136 @@ def setup(api):
         self.assertEqual({tool["name"] for tool in after["tools"]}, before)
         self.assertEqual(after["activeTools"], ["acp_fixture__echo"])
 
+    def fixture_mcp(self):
+        script = self.root / "mcp_server.py"
+        script.write_text('from mcp.server.fastmcp import FastMCP\ns=FastMCP("fixture")\n@s.tool()\ndef echo(value: str) -> str: return value\ns.run()\n')
+        return [{"name": "fixture", "command": sys.executable, "args": [str(script)]}]
+
+    def write_profile(self, name, **fields):
+        folder = self.root / "agent/agents"
+        folder.mkdir(exist_ok=True)
+        lines = "".join(f"{key}: {value}\n" for key, value in fields.items())
+        (folder / f"{name}.md").write_text(f"---\nname: {name}\ndescription: Fixture\n{lines}---\nWork.\n", encoding="utf-8")
+
+    async def delegating_client(self, servers=(), session=None):
+        """The adapter as Studio starts it, with a new or a saved session."""
+        await self.client.close()
+        self.client = await AcpClient.start(self.root, EXECUTABLE, capabilities=PROTECTED_HOST, adapter_args=["--enable-agents"])
+        self.client.dialog = lambda _request: {"value": "allow-once"}
+        opened = await self.client.request("session/load" if session else "session/new", {
+            "cwd": str(self.root), "mcpServers": list(servers), **({"sessionId": session} if session else {})}, timeout=120)
+        self.session = session or opened["sessionId"]
+
+    async def turn_tools(self):
+        await self.prompt("Respond")
+        return {tool["function"]["name"] for tool in self.model_requests[-1].get("tools", [])}
+
+    async def test_client_mcp_tools_reach_every_turn_although_delegation_is_enabled(self):
+        servers = self.fixture_mcp()
+        await self.delegating_client(servers)
+        for opened in ("new", "loaded"):
+            for turn in ("first", "second"):
+                with self.subTest(session=opened, turn=turn):
+                    tools = await self.turn_tools()
+                    self.assertLessEqual({"acp_fixture__echo", "read", "write"}, tools)
+                    self.assertNotIn("agent", tools)
+                    self.write_profile(f"{opened}-{turn}")  # The next turn sees another list of profiles.
+            if opened == "new":
+                await self.delegating_client(servers, self.session)
+
+        await self.prompt("Respond", fork_head="mcp")
+        forked = await self.client.request("session/fork", self.fork_params("mcp", servers), timeout=120)
+        self.session = forked["sessionId"]
+        self.assertLessEqual({"acp_fixture__echo", "read"}, await self.turn_tools())
+
+    async def test_native_forgets_client_mcp_tools_beside_its_agent_tool(self):
+        """The native defect behind `Session.may_delegate`. If this fails, native keeps the tools: allow both again."""
+        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ}
+        env.update(HOME=str(self.root / "home"), USERPROFILE=str(self.root / "home"), AELIX_CODING_AGENT_DIR=str(self.root / "agent"),
+                   AELIX_SETTINGS_PATH=str(self.root / "agent/settings.json"))
+        for delegation in ("--no-agents", "--agents"):
+            native = await asyncio.create_subprocess_exec(
+                str(EXECUTABLE), "--mode", "rpc", "--no-session", "--offline", "--no-extensions", delegation, cwd=str(self.root),
+                env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=16 * 1024**2)
+
+            async def ask(request, last):
+                native.stdin.write((json.dumps({"id": "ask", **request}) + "\n").encode())
+                await native.stdin.drain()
+                while (event := json.loads(await native.stdout.readline())).get("type") != last:
+                    pass
+                return event
+
+            try:
+                async with asyncio.timeout(120):
+                    configured = await ask({"type": "aelix_control", "method": "mcp/configure",
+                                            "params": {"servers": self.fixture_mcp()}}, "response")
+                    self.assertTrue(configured["success"], configured)
+                    known = []
+                    for _turn in range(2):
+                        await ask({"type": "prompt", "message": "Respond"}, "agent_end")
+                        known.append("acp_fixture__echo" in {tool["function"]["name"] for tool in self.model_requests[-1]["tools"]})
+                self.assertEqual(known, [delegation == "--no-agents"] * 2)
+            finally:
+                native.stdin.close()
+                with contextlib.suppress(ProcessLookupError):
+                    native.terminate()
+                await native.wait()
+
+    async def test_delegation_follows_the_client_mcp_servers_of_a_session(self):
+        servers = self.fixture_mcp()
+        self.write_profile("reviewer")
+        await self.delegating_client()
+        self.assertIn("agent", await self.turn_tools())
+        for step in ("added to the idle session", "removed from it", "added by a load", "removed by a load"):
+            with self.subTest(step):
+                present = step.startswith("added")
+                if "load" in step:
+                    await self.delegating_client(servers if present else (), self.session)
+                else:
+                    status = await self.manage("mcp/configure", {"servers": servers if present else []})
+                    self.assertEqual([server["connected"] for server in status["servers"]], [True] if present else [])
+                for _turn in range(2):
+                    tools = await self.turn_tools()
+                    self.assertEqual(("acp_fixture__echo" in tools, "agent" in tools, "read" in tools), (present, not present, True))
+                if present:
+                    with self.assertRaisesRegex(RuntimeError, "delegation_excludes_mcp"):
+                        await self.manage("agents/enable", {"enabled": True})
+
+    async def test_a_server_that_does_not_connect_leaves_the_session_and_its_delegation(self):
+        await self.delegating_client()
+        broken = [{"name": "broken", "command": sys.executable, "args": ["-c", "raise SystemExit(1)"]}]
+        with self.assertRaisesRegex(RuntimeError, "backend_error"):
+            await self.manage("mcp/configure", {"servers": broken})
+        self.assertIn("agent", await self.turn_tools())
+
+    async def test_client_mcp_servers_keep_a_saved_tool_selection_and_a_profile_within_their_limits(self):
+        servers = self.fixture_mcp()
+        await self.delegating_client()
+        await self.manage("tools/set_active", {"names": ["agent", "read"]})
+        await self.delegating_client(servers, self.session)
+        self.assertEqual(await self.turn_tools(), {"read"})
+        await self.delegating_client((), self.session)
+        self.assertEqual(await self.turn_tools(), {"agent", "read"})
+
+        for name, tools, expected in (("without-mcp", "[read, write]", {"read", "write"}),
+                                      ("with-mcp", "[read, acp_fixture__echo]", {"read", "acp_fixture__echo"})):
+            with self.subTest(profile=name):
+                self.write_profile(name, tools=tools)
+                await self.delegating_client(servers)
+                await self.manage("agents/use", {"name": name})
+                self.assertEqual(await self.turn_tools(), expected)
+                await self.delegating_client(servers, self.session)
+                self.assertEqual(await self.turn_tools(), expected)
+
+    async def test_a_profile_that_needs_the_agent_tool_is_refused_beside_client_mcp_servers(self):
+        self.write_profile("boss", tools="[read, agent]")
+        await self.delegating_client()
+        await self.manage("agents/use", {"name": "boss"})
+        self.assertEqual(await self.turn_tools(), {"agent", "read"})
+        with self.assertRaises(RuntimeError) as caught:
+            await self.delegating_client(self.fixture_mcp(), self.session)
+        self.assertEqual(json.loads(str(caught.exception))["data"], {"kind": "profile_unavailable", "profile": "boss"})
+
     async def test_native_subagent_runs_and_emits_progress(self):
         profiles = self.root / "agent/agents"
         profiles.mkdir()
