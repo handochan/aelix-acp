@@ -857,9 +857,10 @@ class Session:
                 await self.context.finish_compaction("unknown")
                 raise after_dispatch(ProtocolError("Aelix compaction outcome is unknown after the deadline", -32603,
                                                    error.data)) from error
-            await self.context.finish_compaction("failed")
+            nothing = isinstance(error, BackendError) and error.data["command"] == "compact" and str(error) == NOTHING_TO_COMPACT
+            await self.context.finish_compaction("completed" if nothing else "failed")
             await self.publish_context_usage()
-            if isinstance(error, BackendError) and error.data["command"] == "compact" and str(error) == NOTHING_TO_COMPACT:
+            if nothing:
                 # Pinned native reports this explicit no-op before starting the
                 # summary. Complete the ACP turn so the host keeps its prelude.
                 await self.update({"sessionUpdate": "agent_message_chunk",

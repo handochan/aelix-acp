@@ -574,12 +574,13 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await session.prompt(blocks), {"stopReason": "end_turn"})
                 self.assertEqual([update["content"]["text"] for update in self.context_updates("agent_message_chunk")],
                                  ["Nothing to compact"])
-                self.assertEqual(self.context_updates("tool_call_update")[-1]["status"], "failed")
+                self.assertEqual(self.context_updates("tool_call_update")[-1]["status"], "completed")
                 for text in ("Nothing to compact in /private/notes.md", "Summarization failed: fixture-secret"):
                     replies[:] = [text]
                     with self.assertRaises(ProtocolError) as caught:
                         await session.prompt(blocks)
                     self.assertEqual(str(caught.exception), "Native RPC failed" if private else text)
+                    self.assertEqual(self.context_updates("tool_call_update")[-1]["status"], "failed")
 
     async def test_compaction_deadline_sends_native_abort_before_returning(self):
         calls = []

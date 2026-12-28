@@ -889,7 +889,7 @@ def setup(api):
                 self.assertEqual(self.model_requests, [])
                 self.assertIn("Nothing to compact", self.client.text())
                 progress = self.context_updates("tool_call_update")[-1]
-                self.assertEqual(progress["_meta"]["aelix/compaction"], {"reason": "manual", "state": "failed"})
+                self.assertEqual(progress["_meta"]["aelix/compaction"], {"reason": "manual", "state": "completed"})
 
     async def test_first_resource_write_recovers_worker_after_compaction_deadline(self):
         project = self.root / ".aelix"
