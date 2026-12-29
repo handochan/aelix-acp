@@ -110,10 +110,19 @@ class LiveTests(Base):
             await self.answered("second")
             await self.tool("start", "call_0", "s2", args={"command": "two"})
             self.assertEqual(await second, {"allow": True})
+            # A call that another hook refused ends without a question.
+            await self.tool("start", "call_0", "s3", args={"command": "three"})
+            await self.tool("end", "call_0", "s3", isError=True, result={"content": "refused"})
+            fourth = asyncio.create_task(ask("four"))
+            await asyncio.sleep(0.1)
+            self.assertEqual(len(asked), 2)
+            await self.tool("start", "call_0", "s4", args={"command": "four"})
+            self.assertEqual(await fourth, {"allow": True})
         finally:
             listener.close()
             await asyncio.wait_for(listener.wait_closed(), 5)
-        self.assertEqual(asked, list(zip(self.opened(), ("one", "two"), strict=True)))
+        first, second, _, fourth = self.opened()
+        self.assertEqual(asked, [(first, "one"), (second, "two"), (fourth, "four")])
 
     async def test_a_child_stays_on_the_card_it_started_on(self):
         await self.answered("first")

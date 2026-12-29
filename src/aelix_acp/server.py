@@ -388,16 +388,20 @@ class Server:
 
     async def native_history(self, session):
         messages = await session.read_native_history()
-        updates = []
+        rows, count = [], 0
         try:
-            for message in messages:
+            for position, message in enumerate(messages):
+                rows.append(transcript.Row({"entryId": position}, message.get("role"), []))
                 for update in self.native_message_updates(session, message):
-                    if len(updates) >= native_history.MAX_UPDATES:
+                    count += 1
+                    if count > native_history.MAX_UPDATES:
                         raise native_history.InvalidHistory
-                    updates.append(update)
+                    rows[-1].updates.append(update)
                 await asyncio.sleep(0)
         except (native_history.InvalidHistory, UnicodeError):
             raise native_history.unavailable() from None
+        transcript.occurrences(rows, session.id)
+        updates = [update for row in rows for update in row.updates]
         if updates:
             try:
                 recorded = (with_assistant_origin(update, "model") for update in updates)

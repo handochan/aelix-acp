@@ -140,7 +140,7 @@ class ChildRoutes:
 
     def card_of(self, parent, child=None):
         """The card of the parent call native names `parent`: the one `child`, an `(epoch, id)`, started on."""
-        return self.cards.get(child) or self.aliases.get(parent, parent)
+        return self.parents.get(child) or self.cards.get(child) or self.aliases.get(parent, parent)
 
     def accept(self, event, data):
         """`(key, parent)` for a frame to route, or None for one to drop."""
@@ -158,7 +158,7 @@ class ChildRoutes:
             self.parents.move_to_end(key)
             if self.parents[key] is not None:
                 self.cards[key] = self.parents[key]
-                while len(self.cards) > 2 * MAX_CHILDREN:  # The live ones and those native still lists.
+                while len(self.cards) > 2 * MAX_CHILDREN:  # Also the ended ones that native still lists.
                     self.cards.popitem(last=False)
             while len(self.parents) > MAX_CHILDREN:
                 evicted, _parent = self.parents.popitem(last=False)

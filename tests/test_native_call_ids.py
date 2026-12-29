@@ -1,4 +1,5 @@
 """Models that count their calls, against the pinned native release: each call keeps one id of its own."""
+import asyncio
 from collections import Counter
 import contextlib
 import json
@@ -21,6 +22,8 @@ def cards(updates):
     """The id, command, last status and text of each call, in the order in which the cards opened."""
     found = {}
     for update in updates:
+        if update.get("toolCallId", "").startswith("aelix-compact-"):
+            continue
         if update.get("sessionUpdate") == "tool_call":
             if update["toolCallId"] in found:
                 raise AssertionError(f"Two calls have the id {update['toolCallId']}")
@@ -53,7 +56,7 @@ class NativeCallIdTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
         for index, key in enumerate(groups[step].split("+")):
             self.counted[session] += 1
             call_id = FORMS[self.form].format(made=made + index, counted=self.counted[session], index=index)
-            calls.append((call_id, "bash", {"command": f"echo OUT_{key}"}))
+            calls.append((call_id, "bash", {"command": f"echo OUT_{key}" + ("; sleep 60" if key == "SLOW" else "")}))
         return calls
 
     def updates(self, client, session_id, start=0):
@@ -128,6 +131,57 @@ class NativeCallIdTests(NativeSessions, unittest.IsolatedAsyncioTestCase):
                  if update["sessionUpdate"] == "user_message_chunk"]
         page = await client.request(transcript.PAGE, {"sessionId": parent, "beforeEntryId": users[2]})
         self.assertEqual(cards(page["updates"]), live[:3])
+
+    async def test_ids_after_a_stop_a_compaction_and_in_yolo(self):
+        self.form = "answer"
+        session_id = await self.new_session()
+        live = await self.turn(session_id, "RUN_1")
+        start = len(self.client.updates)
+        slow = asyncio.create_task(self.prompt(session_id, "RUN_SLOW"))
+        async with asyncio.timeout(30):
+            while not any(update.get("status") == "in_progress" for update in self.updates(self.client, session_id, start)):
+                await asyncio.sleep(0.05)
+        await self.client.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}})
+        self.assertEqual((await slow)["stopReason"], "cancelled")
+        live += cards(self.updates(self.client, session_id, start))
+        await self.prompt(session_id, "/compact")
+        live += await self.turn(session_id, "RUN_2")
+        asked = len(self.client.requests)
+        await self.client.request("session/set_mode", {"sessionId": session_id, "modeId": "yolo"})
+        live += await self.turn(session_id, "RUN_3NO RUN_4")
+        self.assertEqual(len(self.client.requests), asked)
+        self.assertEqual([(command, status) for _, command, status, _ in live], [
+            ("echo OUT_1", "completed"), ("echo OUT_SLOW; sleep 60", "failed"), ("echo OUT_2", "completed"),
+            ("echo OUT_3NO", "completed"), ("echo OUT_4", "completed")])
+        await self.client.close()
+        _, replayed = await self.load(session_id)
+        self.assertEqual([card[:3] for card in replayed], [card[:3] for card in live])
+
+    async def test_a_client_without_transcripts_gets_these_ids_too(self):
+        self.form = "answer"
+        await self.client.close()
+        self.client = await self.connect(capabilities={})
+        self.client.permission = self.answer
+        session_id = await self.new_session()
+        live = await self.turn(session_id, "RUN_1+2") + await self.turn(session_id, "RUN_3")
+        await self.client.close()
+        client, replayed = await self.load(session_id, capabilities={})
+        self.assertEqual(replayed, live)
+        await client.close()
+        # Without a record, as for a session of the terminal client, the history of native is all there is.
+        with contextlib.closing(sqlite3.connect(self.root / "state/sessions.sqlite3")) as db, db:
+            db.execute("DELETE FROM events WHERE session_id=?", (session_id,))
+        loads = []
+        for _ in range(2):
+            client = await self.connect(capabilities={})
+            await client.request("session/load", self.open_params(session_id), timeout=120)
+            updates = [update for update in self.updates(client, session_id) if "toolCallId" in update]
+            loads.append([(update["sessionUpdate"], update["toolCallId"]) for update in updates])
+            await client.close()
+        opened = [call_id for kind, call_id in loads[0] if kind == "tool_call"]
+        self.assertEqual((len(set(opened)), loads[1]), (3, loads[0]))
+        self.assertEqual([call_id for kind, call_id in loads[0] if kind == "tool_call_update"], opened)
+        self.assertTrue(all(call_id.startswith("aelix-call-") for call_id in opened))
 
     async def test_records_of_an_earlier_adapter_still_find_their_calls(self):
         """They hold the model's own ids. What only they know of a call stays on its card."""

@@ -298,7 +298,9 @@ UTF-8, a control character six bytes) `h:` and the first 32 hex digits of its
 sha256 (aelix-ai `aelix_agents/child_events.py` `wire_call_id`); the adapter
 applies the same projection to the ids of the cards it opened, so such a child
 still finds its card (fix round 1, Codex C-L6; `WireCallIdTests` compares the two
-functions when the native is installed).
+functions when the native is installed). A parent call whose id the model counts
+has another id outside native (`runtime/call_ids.py`), and a later call can use
+the model's id again: each child keeps the card of its first frame.
 
 Replay. Every update is recorded. `session/load` replays a child's own calls
 (`_meta.parentToolCallId`) and the synthetic `aelix-child:` card only to a

@@ -362,7 +362,7 @@ def _recorded_tool_fields(meta, previous_children=()):
     return fields
 
 
-def _occurrences(rows, native_id):
+def occurrences(rows, native_id):
     """The calls by their place. The rows of calls and results get the ids that the live updates had."""
     calls, current = {}, defaultdict(deque)
     for row in rows:
@@ -502,7 +502,7 @@ async def reconcile(snapshot, recorded, *, session_id, nesting, older=False):
     An `older` page leaves out the updates without a call of their own: the load has sent them.
     """
     native_id = snapshot.marker["nativeSessionId"]
-    calls = _occurrences(snapshot.rows, native_id)
+    calls = occurrences(snapshot.rows, native_id)
     call_counts = Counter(call_id for call_id, _ in calls.values())
     unique_origins = {call_id: origin for call_id, origin in calls.values() if call_counts[call_id] == 1}
     result_entries = {row.coordinates["entryId"] for row in snapshot.rows if row.role == "toolResult"}

@@ -936,13 +936,14 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         def project_files():
             return {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
         before, sent = project_files(), len(self.events)
-        for name, details in (("analytics_init", {"project": str(root)}),
-                              ("analytics_run", {"run": {"id": "fixture", "status": "ok"}})):
-            await self.session.event({"type":"tool_execution_end", "tool_call_id":name, "tool_name":name,
+        init, run = "call_7Kq2Vx9Lm4Rt8Wb3Zn6Hd5Yc", "call_3Zn6Hd5Yc7Kq2Vx9Lm4Rt8Wb"
+        for call_id, name, details in ((init, "analytics_init", {"project": str(root)}),
+                                       (run, "analytics_run", {"run": {"id": "fixture", "status": "ok"}})):
+            await self.session.event({"type":"tool_execution_end", "tool_call_id":call_id, "tool_name":name,
                 "result":{"content":[{"type":"text","text":f"{name}: ok"}], "details":details}})
         updates = [event["params"]["update"] for event in self.events[sent:]]
         self.assertEqual([(item["sessionUpdate"], item.get("toolCallId"), item.get("status")) for item in updates],
-                         [("tool_call_update", "analytics_init", "completed"), ("tool_call_update", "analytics_run", "completed")])
+                         [("tool_call_update", init, "completed"), ("tool_call_update", run, "completed")])
         self.assertEqual(project_files(), before)
 
     async def test_missing_analytics_extension_does_not_silently_become_coding(self):

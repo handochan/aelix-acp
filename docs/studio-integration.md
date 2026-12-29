@@ -259,7 +259,28 @@ resolves stored replacements, abandoned branches, lost receipts and native
 messages without a live event. Tool execution frames use the result stream.
 The live card continues to use `toolCallId`, and replay retains that ID
 where the call is unambiguous within the selected path. Repeated native
-call IDs get distinct replay card IDs. ACP records the result receipt's
+call IDs get distinct replay card IDs.
+
+A `toolCallId` names one call in all sessions of a client. Some models and
+gateways count their calls instead (`functions.bash:0` in every session,
+`bash_1` in every native process, `call_0` in every answer), so ACP replaces
+such an ID with `aelix-call-<32 hex digits>`, made from the native session, the
+entry and the occurrence of the ID in it (`runtime/call_ids.py`). The live
+updates, the permission request, `parentToolCallId`, the replay and older pages
+carry the same one. A fork has its own. A call that native did not store has a
+random one.
+
+An ID stays as it is when it has a known random form (a UUID, Bedrock's
+`tooluse_...`) or holds, beside the tool's name, an unbroken run of 16 or more
+letters and digits that is not a word, a number or a word with a number behind
+it. `call_<24 characters>`, `toolu_...`, `chatcmpl-tool-...` and the
+`call|item` pairs of the Responses API stay. An ID with a shorter random part
+(`call_x7k2m9qa`) is replaced too, which changes nothing else: records of
+earlier adapters are matched to the new ID. A counter behind a longer mixed
+word that is not the tool's name (`functionCallForTool1`) is taken for a random
+ID and stays. Native and the model always keep their own ID.
+
+ACP records the result receipt's
 durable key against the originating call occurrence. A reducer can rewrite
 the stored `tool_call_id`, and replay still completes the original card using
 the stored result. Progress on a verified tool stream follows that call
@@ -347,7 +368,8 @@ An unknown entry is `native_history_unavailable`.
   exceeds this alone is replaced by `[Native message unavailable.]`. A call stays
   with all its results, even when they exceed it together.
 - Tool card IDs are unambiguous within one part. Two parts can hold cards with
-  the same raw ID. The durable key of a card is its entry.
+  the same ID only if a model repeats one that looks random. The durable key of a
+  card is its entry.
 - Adapter updates without a call of their own come with the load. A page holds
   only the updates that belong to its calls.
 - With `pages`, replayed coordinates carry `timestamp`, the time of the native
@@ -1050,7 +1072,8 @@ reaching the spawning call's card after that call completed and after later
 prompts, with the `profile`, `state`, `wrappingUp` and other fields it last
 showed (`tests/test_native_children.py`, a spawned child's entry after the next
 prompt; a real model, `docs/product-validation.md`). A parent call id that native
-hashes (over 128 bytes as the wire writes it, see below) still reaches its card.
+hashes (over 128 bytes as the wire writes it, see below) or that the model used
+again still reaches its card: a child stays on the card it started on.
 ACP's `stopReason` stays `end_turn` or `cancelled`; a child's own end is only
 in `end`.
 
@@ -1098,7 +1121,8 @@ began (`tests/test_children.py`: a steer written before a restart and answered
 before that restart's close returns native's answer). One whose worker died
 first is answered `-32603` (`"Aelix process closed its RPC stream"`). A native
 reload (`resources/reload`, `/reload`) is fenced by native itself, whose answer
-passes through unchanged. A `children/list` or `children/events` reply names
+passes through unchanged. The rows of `children/list` are native's here, with the
+model's own ID in `parentToolCallId`. A `children/list` or `children/events` reply names
 native's current `epoch`; the adapter retires an older one when it sees it.
 
 **Notices, opt in.** Declare `clientCapabilities._meta["aelix/notices"]: true`

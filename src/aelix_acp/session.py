@@ -282,7 +282,7 @@ class Session:
         self.tool_occurrences = Counter()
         self.pending_tool_results = {}
         self.call_ids = {}  # The model's id of each call of this turn, to the newest call that has it.
-        self.asked = set()  # The calls of this turn whose consent hook has asked. Each one asks once.
+        self.asked = set()  # The calls of this turn that have asked for consent, or have ended.
         self.last_stored = None  # The newest native message of the prompt that is running.
         self.context = SessionContext(self)
         self.compaction_recovery_needed = False
@@ -1131,6 +1131,7 @@ class Session:
                           "content": [{"type": "content", "content": {"type": "text", "text": text_content(result.get("content"))}}]}
                 if kind.endswith("end"):
                     self.subagents.tool_ended(call_id)
+                    self.asked.add(call_id)
                 # Every frame of a delegating call carries its latest children,
                 # so a client that keeps only the newest frame still has them.
                 if meta := self.subagents.meta(call_id):
@@ -1413,7 +1414,7 @@ class Session:
         """The outgoing id of the call an event is about. Two calls of one answer can share an id, but not a stream."""
         coordinates = transcript.live(event, "toolResult") if self.native_transcript() else None
         linked = self.pending_tool_results.get(transcript.stream_key(coordinates)) if coordinates else None
-        return linked[0] if linked else self.call_ids.get(native_id) or wire_id(native_id, name, None)
+        return linked[0] if linked else self.call_ids.setdefault(native_id, wire_id(native_id, name, None))
 
     async def native_update(self, update, event, role, *, origin=None):
         supported = self.native_transcript()
@@ -1546,16 +1547,19 @@ class Session:
             if not isinstance(request, dict):
                 return
             async with asyncio.timeout(300):
-                # The hook can be ahead of its call's start event. An earlier call can have the same id.
-                while (call_id := self.call_ids.get(request.get("toolCallId"))) is None or call_id in self.asked:
+                # The hook can be ahead of its call's start event. An earlier call can have the
+                # same id: one that has asked or ended is not the one that asks now.
+                native_id = request.get("toolCallId")
+                while ((call_id := self.call_ids.get(native_id)) not in self.tools
+                       or (call_id != native_id and call_id in self.asked)):
                     self.tool_arrived.clear()
                     if self.cancelled or self.rpc_closed:
                         return
                     await self.tool_arrived.wait()
-                self.asked.add(call_id)
                 existing = self.tools[call_id]
                 if existing.get("title") != request.get("name") or self.cancelled:
                     return
+                self.asked.add(call_id)
                 if self.controls.permission_mode == "yolo":
                     allowed = True
                 else:
