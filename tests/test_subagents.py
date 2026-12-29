@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from aelix_acp.server import Server, Session
 from aelix_acp.runtime.subagents import META_KEY, MAX_CHILDREN, SubagentTracker
+from support import fake_ids_are_unique as setUpModule  # noqa: F401
 
 
 def progress(child="sub-1", state="running", **extra):

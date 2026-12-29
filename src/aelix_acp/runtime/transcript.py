@@ -11,6 +11,7 @@ import re
 import uuid
 
 from . import native_history
+from .call_ids import wire_id
 from .children import CHILD_META, SYNTHETIC_PREFIX, nested_only
 from .subagents import META_KEY as SUBAGENTS_META
 from ..wire.errors import ProtocolError, SESSION_LOCKED
@@ -315,7 +316,7 @@ def stream_key(coordinates):
     return tuple(coordinates[key] for key in ("nativeSessionId", "bindingId", "streamId"))
 
 
-def _origin_key(origin):
+def origin_key(origin):
     if isinstance(origin, dict):
         return origin["nativeSessionId"], origin["entryId"], origin.get("occurrence", 0)
     return None
@@ -361,17 +362,36 @@ def _recorded_tool_fields(meta, previous_children=()):
     return fields
 
 
-def _occurrences(rows, native_id):
-    calls = {}
+def occurrences(rows, native_id):
+    """The calls by their place. The rows of calls and results get the ids that the live updates had.
+
+    A result receipt names the model's own ids. So these come too: each one of a
+    call with its origin -> the call, and each result's entry -> the one it has.
+    """
+    calls, named, results, current = {}, {}, {}, defaultdict(deque)
     for row in rows:
         entry_id = row.coordinates["entryId"]
         counts = Counter()
+        if row.role == "assistant":
+            current.clear()
         for index, update in enumerate(row.updates):
-            if update["sessionUpdate"] == "tool_call":
-                call_id = update["toolCallId"]
-                calls[entry_id, index] = call_id, (native_id, entry_id, counts[call_id])
+            kind, call_id = update["sessionUpdate"], update.get("toolCallId")
+            if kind == "tool_call":
+                origin = native_id, entry_id, counts[call_id]
                 counts[call_id] += 1
-    return calls
+                shown = wire_id(call_id, update.get("title"), origin)
+                current[call_id].append(shown)
+                calls[entry_id, index] = named[call_id, origin] = shown, origin
+            elif kind == "tool_call_update":
+                # Native stores the results of one answer in the order of its calls.
+                queue = current[call_id]
+                shown = queue.popleft() if queue else wire_id(call_id, None, (native_id, entry_id, 0))
+                results[entry_id] = call_id
+            else:
+                continue
+            if shown != call_id:
+                row.updates[index] = {**update, "toolCallId": shown}
+    return calls, named, results
 
 
 def _synthetic_parent(meta, parent, synthetic_parents, native_calls):
@@ -392,15 +412,18 @@ async def _tool_overlay(recorded, native_id, selected, unique_origins, result_en
     native_calls = {call for call, _ in selected}
     ambiguous, synthetic_parents = set(), set()
     links = {}
+    # Earlier adapters recorded the model's own ids. Each one of a call -> the id the call has now.
+    renamed = {}
     metadata, scoped_metadata, auxiliary = defaultdict(dict), defaultdict(dict), []
     auxiliary_bytes = 0
     for index, (store, sequence, update) in enumerate(recorded):
         if index % 128 == 127:
             await asyncio.sleep(0)
-        call_id = update.get("toolCallId")
+        recorded_id = update.get("toolCallId")
+        call_id = renamed.get(recorded_id, recorded_id)
         if link := result_link(update):
             if link["nativeSessionId"] == native_id and link["entryId"] in result_entries:
-                links[link["entryId"]] = (call_id, _origin_key(link["origin"]))
+                links[link["entryId"]] = (recorded_id, origin_key(link["origin"]))
             continue
         meta = update.get("_meta") or {}
         if not isinstance(meta, dict):
@@ -411,18 +434,26 @@ async def _tool_overlay(recorded, native_id, selected, unique_origins, result_en
         stream = _recorded_tool_stream(meta)
         if not nested_event and isinstance(call_id, str) and (
                 TOOL_ORIGIN_META in meta or update.get("sessionUpdate") == "tool_call"):
-            origin = _origin_key(meta.get(TOOL_ORIGIN_META))
+            origin = origin_key(meta.get(TOOL_ORIGIN_META))
+            call_id = wire_id(recorded_id, update.get("title"), origin)
+            if call_id != recorded_id:
+                if recorded_id in renamed:
+                    ambiguous.update((renamed[recorded_id], call_id))
+                renamed[recorded_id] = call_id
             if call_id in recorded_origins:
                 ambiguous.add(call_id)
             recorded_origins[call_id] = origin
             occurrence = (call_id, origin)
             if stream is not None and stream[0] == native_id and occurrence in selected:
                 private = meta.get(TOOL_STREAM_META, {})
-                streams[stream] = (occurrence, set(private.get("previousChildren", ())))
+                streams[stream] = (occurrence, set(private.get("previousChildren", ())), recorded_id)
         if adapter_event or nested_event:
             if nested_event and not nesting:
                 continue
             parent = meta.get("parentToolCallId")
+            if parent in renamed:
+                parent = renamed[parent]
+                update = {**update, "_meta": {**meta, "parentToolCallId": parent}}
             if (nested_event and parent is None and isinstance(call_id, str)
                     and call_id.startswith(SYNTHETIC_PREFIX) and update.get("sessionUpdate") == "tool_call"):
                 synthetic_parents.add(call_id)
@@ -447,9 +478,9 @@ async def _tool_overlay(recorded, native_id, selected, unique_origins, result_en
             continue
         if stream is not None:
             scope = streams.get(stream)
-            if scope is None or scope[0][0] != call_id:
+            if scope is None or scope[2] != recorded_id:
                 continue
-            occurrence, previous_children = scope
+            occurrence, previous_children, _ = scope
             fields = _recorded_tool_fields(meta, previous_children)
             scoped_metadata[occurrence].update(fields)
         elif call_id in unique_origins and recorded_origins.get(call_id) == unique_origins[call_id]:
@@ -472,7 +503,7 @@ async def reconcile(snapshot, recorded, *, session_id, nesting, older=False):
     An `older` page leaves out the updates without a call of their own: the load has sent them.
     """
     native_id = snapshot.marker["nativeSessionId"]
-    calls = _occurrences(snapshot.rows, native_id)
+    calls, named, results = occurrences(snapshot.rows, native_id)
     call_counts = Counter(call_id for call_id, _ in calls.values())
     unique_origins = {call_id: origin for call_id, origin in calls.values() if call_counts[call_id] == 1}
     result_entries = {row.coordinates["entryId"] for row in snapshot.rows if row.role == "toolResult"}
@@ -513,13 +544,12 @@ async def reconcile(snapshot, recorded, *, session_id, nesting, older=False):
                 used_cards.add(card_id)
             elif kind == "tool_call_update":
                 original = links.get(entry_id)
-                original_id = original[0] if original is not None else call_id
                 card_id = None
                 if original is not None and original[1] is not None:
-                    card_id = pending.pop(original, None)
+                    card_id = pending.pop(named.get(original), None)
                     if card_id is not None:
-                        occurrence = original
-                elif original_id == call_id:
+                        occurrence = named[original]
+                elif original is None or original[0] == results[entry_id]:
                     # If the assistant receipt was lost, retain the usual raw
                     # match for unchanged IDs on the current assistant.
                     queue = current_calls[call_id]

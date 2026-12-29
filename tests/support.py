@@ -4,6 +4,15 @@ import json
 import os
 from pathlib import Path
 import sys
+import unittest
+from unittest import mock
+
+
+def fake_ids_are_unique():
+    """A `setUpModule` where the short ids of a fake native (`call-1`) stand for a provider's unique ones."""
+    patch = mock.patch("aelix_acp.runtime.call_ids.unique", return_value=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
 
 
 class AcpClient:

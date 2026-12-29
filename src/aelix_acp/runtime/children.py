@@ -106,8 +106,11 @@ class ChildRoutes:
         self.calls = {}
         # Ended children's last seq, so a repeated terminal frame is still a duplicate.
         self.ended_seqs = OrderedDict()
-        # A parent call's id as native names it -> the id of its card, for ids native hashes.
+        # A parent call's id as native names it -> the id of its card, where the two differ:
+        # native hashes a long id, and a model can use one id again (call_ids.py).
         self.aliases = OrderedDict()
+        # Each child -> the card it started on. Its call's id can belong to a later call by now.
+        self.cards = OrderedDict()
 
     def observe(self, epoch) -> bool:
         """Native's current epoch is `epoch`; False for a retired one. A newer one drops the older's routes."""
@@ -124,20 +127,20 @@ class ChildRoutes:
         if self.epoch is not None:
             self.retired.append(self.epoch)
         self.epoch = None
-        for table in (self.parents, self.seqs, self.ended_seqs, self.known, self.calls):
+        for table in (self.parents, self.seqs, self.ended_seqs, self.known, self.calls, self.cards):
             table.clear()
 
-    def call_started(self, call_id):
-        """A tool call's card opened: remember its id under the name native's frames will use."""
-        if isinstance(call_id, str) and (named := wire_call_id(call_id)) != call_id:
-            self.aliases[named] = call_id
+    def call_started(self, call_id, card):
+        """The card of a tool call opened: remember it under the name native's frames will use."""
+        if isinstance(call_id, str) and (named := wire_call_id(call_id)) != card:
+            self.aliases[named] = card
             self.aliases.move_to_end(named)
             while len(self.aliases) > MAX_CHILDREN:
                 self.aliases.popitem(last=False)
 
-    def card_of(self, parent):
-        """The card of the parent call native names `parent`."""
-        return self.aliases.get(parent, parent)
+    def card_of(self, parent, child=None):
+        """The card of the parent call native names `parent`: the one `child`, an `(epoch, id)`, started on."""
+        return self.parents.get(child) or self.cards.get(child) or self.aliases.get(parent, parent)
 
     def accept(self, event, data):
         """`(key, parent)` for a frame to route, or None for one to drop."""
@@ -151,8 +154,12 @@ class ChildRoutes:
             return None
         if event == "state":
             parent = data.get("parentToolCallId")
-            self.parents[key] = self.card_of(parent) if isinstance(parent, str) and parent else None
+            self.parents[key] = self.card_of(parent, key) if isinstance(parent, str) and parent else None
             self.parents.move_to_end(key)
+            if self.parents[key] is not None:
+                self.cards[key] = self.parents[key]
+                while len(self.cards) > 2 * MAX_CHILDREN:  # Also the ended ones that native still lists.
+                    self.cards.popitem(last=False)
             while len(self.parents) > MAX_CHILDREN:
                 evicted, _parent = self.parents.popitem(last=False)
                 for table in (self.seqs, self.known, self.calls):

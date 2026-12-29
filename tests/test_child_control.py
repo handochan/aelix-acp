@@ -12,6 +12,7 @@ from aelix_acp.runtime.store import save_preferences, write_store
 from child_replay import CASES, EPOCH, OTHER_EPOCH, PREFIX, SUB_A, SUB_B, ReplayCase, control, native_row
 from test_profile_reselection import native_profile
 from test_studio_93_s3_contract import manual_ask
+from support import fake_ids_are_unique as setUpModule  # noqa: F401
 
 STEER, WRAP_UP, STOP = (PREFIX + "children/" + name for name in ("steer", "wrap-up", "stop"))
 LIST, EVENTS, LOOKUP = PREFIX + "children/list", PREFIX + "children/events", PREFIX + "requests/lookup"

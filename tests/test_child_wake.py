@@ -14,6 +14,7 @@ from aelix_acp.runtime.store import history
 from aelix_acp.wire.errors import ProtocolError
 from child_replay import (CASES, EPOCH, OFFER, OTHER_EPOCH, PREFIX, RELAY, SUB_A, WAKES, ReplayCase, control,
                           native_row)
+from support import fake_ids_are_unique as setUpModule  # noqa: F401
 
 LIST, STOP = PREFIX + "children/list", PREFIX + "children/stop"
 NOTICES, NOTICE, LOOKUP = PREFIX + "children/notices", PREFIX + "children/notice", PREFIX + "requests/lookup"

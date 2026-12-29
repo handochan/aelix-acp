@@ -11,6 +11,7 @@ from aelix_acp.runtime import transcript
 from aelix_acp.runtime.children import CHILD_META
 from aelix_acp.runtime.store import ASSISTANT_ORIGIN_META, history_records
 from aelix_acp.wire.errors import ProtocolError
+from support import fake_ids_are_unique as setUpModule  # noqa: F401
 
 
 def page(entries, cursor=None, **coordinates):

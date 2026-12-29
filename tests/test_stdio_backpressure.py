@@ -146,6 +146,7 @@ class FixtureServer(entry.Server):
                 Path('cancel-received').touch()
 
             worker.cancel_native = observe_cancel
+            worker.call_ids['tool'] = 'tool'
             worker.tools['tool'] = tool_call('tool', 'write', {}, worker.cwd, 'pending')
             worker.socket_server = await asyncio.start_server(worker.permission, '127.0.0.1', 0)
             self.sessions[worker.id] = worker

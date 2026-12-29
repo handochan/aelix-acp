@@ -11,6 +11,7 @@ from aelix_acp.runtime.store import save_preferences, write_store
 from aelix_acp.wire.transport import encode_frame
 from child_replay import (CASES, EPOCH, OFFER, OTHER_EPOCH, PREFIX, RELAY, SUB_A, SUB_B, ReplayCase, control,
                           native_row)
+from support import fake_ids_are_unique as setUpModule  # noqa: F401
 
 LIST, EVENTS = PREFIX + "children/list", PREFIX + "children/events"
 

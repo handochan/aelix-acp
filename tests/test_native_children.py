@@ -560,7 +560,7 @@ def setup(api):
     def rewrite(event, ctx):
         message = event.message
         if isinstance(message, AssistantMessage):
-            content = [replace(block, tool_call_id="accepted-agent-call")
+            content = [replace(block, tool_call_id="call_Accepted7Kq2Vx9Lm4Rt8Wb")
                        if isinstance(block, ToolCallContent) and block.tool_name == "agent" else block
                        for block in message.content]
             if content != message.content:
@@ -574,7 +574,7 @@ def setup(api):
         await self.open_with_transcript(extensions=[extension])
         self.assertEqual(await self.prompt("DELEGATE_WRITE"), {"stopReason": "end_turn"})
         original = self.agent_call()
-        self.assertEqual(original, "accepted-agent-call")
+        self.assertEqual(original, "call_Accepted7Kq2Vx9Lm4Rt8Wb")
         live_card = self.card(original)
         live_done = next(update for update in live_card if update.get("status") == "completed")
         live_result = live_done["_meta"]["aelix/transcript"]
@@ -605,7 +605,7 @@ def setup(api):
             self.assertEqual(children[0]["id"], live_done["_meta"]["aelix/subagents"]["children"][0]["id"])
 
     async def test_transcript_replays_subagents_separately_when_call_id_is_reused(self):
-        self.agent_call_id = "call_agent_reused"
+        self.agent_call_id = "call_Agent7Kq2Vx9Lm4Rt8Wb3Zn6"
         # Record from a client that has not opted into live transcript metadata.
         self.require_transcript(await self.open())
         children_per_turn = []
@@ -653,7 +653,7 @@ def setup(api):
             return {"role": "assistant", "content": f"CHILD_DONE {index}"}, "stop"
 
         self.child_turn = gated_child
-        self.agent_call_id = "call_agent_reused"
+        self.agent_call_id = "call_Agent7Kq2Vx9Lm4Rt8Wb3Zn6"
         await self.open_with_transcript()
         turn = None
         try:

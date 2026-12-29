@@ -192,7 +192,7 @@ class HistoryReplayTests(unittest.IsolatedAsyncioTestCase):
             server = Server(SimpleNamespace(state_dir=directory))
             session = SimpleNamespace(id="fixture", read_native_history=AsyncMock(return_value=[
                 {"role": "user", "content": "before"},
-                {"role": "toolResult", "tool_call_id": "call", "content": [{"type": "text", "text": "x" * 256}]},
+                {"role": "toolResult", "tool_call_id": "call_7Kq2Vx9Lm4Rt8Wb3Zn6Hd5Yc", "content": [{"type": "text", "text": "x" * 256}]},
                 {"role": "assistant", "content": "Request failed: ordinary recovered text"},
             ]))
             with contextlib.closing(server.db), patch.object(native_history, "TOOL_CONTENT_BYTES", 128):
@@ -202,7 +202,7 @@ class HistoryReplayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([store.display_recorded_update(update, protected=True) for update in recorded], updates)
                 self.assertEqual([updates[0]["content"]["text"], updates[2]["content"]["text"]],
                                  ["before", "Request failed: ordinary recovered text"])
-                self.assertEqual(updates[1]["toolCallId"], "call")
+                self.assertEqual(updates[1]["toolCallId"], "call_7Kq2Vx9Lm4Rt8Wb3Zn6Hd5Yc")
                 self.assertEqual(updates[1]["content"][0]["content"]["text"], native_history.TOOL_RESULT_OMITTED)
 
     async def test_underlying_history_errors_use_fixed_diagnostics(self):
@@ -496,27 +496,27 @@ class NativeHistoryIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_native_tool_limits_keep_surrounding_history_and_tool_identity(self):
         self.seed([
             {"role": "user", "content": [{"type": "text", "text": "before"}]},
-            {"role": "assistant", "content": [{"type": "toolCall", "tool_call_id": "big-call", "tool_name": "read",
+            {"role": "assistant", "content": [{"type": "toolCall", "tool_call_id": "call_Big7Kq2Vx9Lm4Rt8Wb3Zn6Hd", "tool_name": "read",
                                                "input": {"buffer": "ARG_SENTINEL" + "A" * (4 * MIB)}}]},
-            {"role": "toolResult", "tool_call_id": "big-call", "tool_name": "read", "is_error": True,
+            {"role": "toolResult", "tool_call_id": "call_Big7Kq2Vx9Lm4Rt8Wb3Zn6Hd", "tool_name": "read", "is_error": True,
              "content": [{"type": "text", "text": "RESULT_SENTINEL" + "R" * MIB}]},
             {"role": "assistant", "content": [
-                {"type": "toolCall", "tool_call_id": "signed-call", "tool_name": "read", "input": {},
+                {"type": "toolCall", "tool_call_id": "call_Signed7Kq2Vx9Lm4Rt8Wb3Zn", "tool_name": "read", "input": {},
                  "thought_signature": "SIGNATURE_SENTINEL" + "S" * (4 * MIB)},
             ]},
-            {"role": "toolResult", "tool_call_id": "signed-call", "tool_name": "read", "is_error": False,
+            {"role": "toolResult", "tool_call_id": "call_Signed7Kq2Vx9Lm4Rt8Wb3Zn", "tool_name": "read", "is_error": False,
              "content": [{"type": "text", "text": "signed result", "text_signature": "S" * (4 * MIB + 1)}]},
             {"role": "assistant", "content": [{"type": "text", "text": "after"}]},
         ])
         client = await self.open(private=True)
         first, call, result, signed_call, signed_result, last = list(self.replay(client))
         self.assertEqual([first["content"]["text"], last["content"]["text"]], ["before", "after"])
-        self.assertEqual((call["toolCallId"], result["toolCallId"], result["status"]), ("big-call", "big-call", "failed"))
+        self.assertEqual((call["toolCallId"], result["toolCallId"], result["status"]), ("call_Big7Kq2Vx9Lm4Rt8Wb3Zn6Hd", "call_Big7Kq2Vx9Lm4Rt8Wb3Zn6Hd", "failed"))
         self.assertEqual(call["content"][0]["content"]["text"], native_history.TOOL_ARGUMENTS_OMITTED)
         self.assertEqual(result["content"][0]["content"]["text"], native_history.TOOL_RESULT_OMITTED)
         self.assertNotIn("ARG_SENTINEL", json.dumps(call))
         self.assertNotIn("RESULT_SENTINEL", json.dumps(result))
-        self.assertEqual(signed_call["toolCallId"], "signed-call")
+        self.assertEqual(signed_call["toolCallId"], "call_Signed7Kq2Vx9Lm4Rt8Wb3Zn")
         self.assertEqual(signed_result["content"][0]["content"]["text"], "signed result")
         self.assertNotIn("SIGNATURE_SENTINEL", json.dumps(signed_call))
 
@@ -590,9 +590,9 @@ class NativeHistoryIntegration(unittest.IsolatedAsyncioTestCase):
                                           {"type": "text", "text": "after"}]},
             {"role": "assistant", "content": [
                 {"type": "text", "text": "calling"},
-                {"type": "toolCall", "tool_call_id": "call-1", "tool_name": "read", "input": {"path": "input"}},
+                {"type": "toolCall", "tool_call_id": "call_7Kq2Vx9Lm4Rt8Wb3Zn6Hd5Yc", "tool_name": "read", "input": {"path": "input"}},
             ]},
-            {"role": "toolResult", "tool_call_id": "call-1", "tool_name": "read", "is_error": True,
+            {"role": "toolResult", "tool_call_id": "call_7Kq2Vx9Lm4Rt8Wb3Zn6Hd5Yc", "tool_name": "read", "is_error": True,
              "content": [{"type": "text", "text": "result"}, image]},
             *({"role": "user", "content": [image] * 5} for _ in range(12)),
             {"role": "assistant", "content": [{"type": "text", "text": "end"}]},
@@ -604,9 +604,9 @@ class NativeHistoryIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["content"]["text"] for row in rendered[:8]],
                          ["before", *([placeholder] * 5), "after", "calling"])
         start, end = rendered[8:10]
-        self.assertEqual((start["sessionUpdate"], start["toolCallId"], start["title"]), ("tool_call", "call-1", "read"))
+        self.assertEqual((start["sessionUpdate"], start["toolCallId"], start["title"]), ("tool_call", "call_7Kq2Vx9Lm4Rt8Wb3Zn6Hd5Yc", "read"))
         self.assertEqual((end["sessionUpdate"], end["toolCallId"], end["status"]),
-                         ("tool_call_update", "call-1", "failed"))
+                         ("tool_call_update", "call_7Kq2Vx9Lm4Rt8Wb3Zn6Hd5Yc", "failed"))
         self.assertEqual([row["content"]["text"] for row in end["content"]], ["result", placeholder])
         self.assertEqual([row["content"]["text"] for row in rendered[10:]], [placeholder] * 60 + ["end"])
         with contextlib.closing(sqlite3.connect(self.root / "state/sessions.sqlite3")) as db:

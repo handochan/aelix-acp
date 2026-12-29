@@ -12,6 +12,7 @@ import json
 from itertools import chain
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import sys
@@ -58,6 +59,9 @@ MANAGE_ACTIONS = frozenset({"resources/list", "resources/reload", "settings/get"
                             "auth/logout", "extensions/list", "agents/list", "agents/show", "agents/use",
                             "agents/run", "permissions/get", "children/notices", "children/resume",
                             *CONCURRENT_CONTROLS})
+# A model can ask for a skill in its answer. Studio's Host then sends the skill as the next prompt of the same turn,
+# and shows it nowhere (aelix-studio-host, aionui-conversation: response_middleware.rs, turn_continuation_policy.rs).
+SKILL_PROMPT = re.compile(r"\[Skill: [^\]\n]+\]\nSkill root \(resolve every relative path in this body against it\): ")
 # How long the adapter waits for the client's answer to a request it sent, unless the caller says.
 CLIENT_REQUEST_SECONDS = 290
 STDOUT_DRAIN_SECONDS = 1
@@ -388,16 +392,20 @@ class Server:
 
     async def native_history(self, session):
         messages = await session.read_native_history()
-        updates = []
+        rows, count = [], 0
         try:
-            for message in messages:
+            for position, message in enumerate(messages):
+                rows.append(transcript.Row({"entryId": position}, message.get("role"), []))
                 for update in self.native_message_updates(session, message):
-                    if len(updates) >= native_history.MAX_UPDATES:
+                    count += 1
+                    if count > native_history.MAX_UPDATES:
                         raise native_history.InvalidHistory
-                    updates.append(update)
+                    rows[-1].updates.append(update)
                 await asyncio.sleep(0)
         except (native_history.InvalidHistory, UnicodeError):
             raise native_history.unavailable() from None
+        transcript.occurrences(rows, session.id)
+        updates = [update for row in rows for update in row.updates]
         if updates:
             try:
                 recorded = (with_assistant_origin(update, "model") for update in updates)
@@ -405,6 +413,14 @@ class Server:
             except (OSError, sqlite3.Error, ValueError):
                 raise native_history.unavailable() from None
         return updates
+
+    def chat_updates(self, session, message, position):
+        """What the chat shows of a stored message. Nothing, so an empty entry, for a prompt the user did not write."""
+        if session.private_host and message.get("role") == "user":
+            first = next(iter(native_history.content_blocks(message)), {})
+            if first.get("type") == "text" and SKILL_PROMPT.match(native_history.string(first.get("text"))):
+                return ()
+        return self.native_message_updates(session, message, canonical=True, position=position)
 
     def native_message_updates(self, session, message, *, canonical=False, position=None):
         role = message.get("role")
@@ -462,8 +478,7 @@ class Server:
         nesting = session.declares(NESTED_TOOL_CALLS)
         if session.transcript_enabled():
             snapshot = await transcript.read(
-                session.rpc, lambda message, position: self.native_message_updates(
-                    session, message, canonical=True, position=position),
+                session.rpc, lambda message, position: self.chat_updates(session, message, position),
                 newest=transcript.NEWEST_MESSAGES if session.transcript_pages() else None)
             session.require_live_worker()
             async for update in transcript.reconcile(snapshot, recorded, session_id=session.id, nesting=nesting):
@@ -499,8 +514,7 @@ class Server:
         recorded = [(store, sequence, display_recorded_update(update, protected=session.private_host))
                     for store, sequence, update in history_records(self.db, session.id, tools_only=True)]
         page = await transcript.read_before(
-            session.rpc, lambda message, position: self.native_message_updates(
-                session, message, canonical=True, position=position), entry_id, limit)
+            session.rpc, lambda message, position: self.chat_updates(session, message, position), entry_id, limit)
         updates = []
         async for update in transcript.reconcile(page, recorded, session_id=session.id,
                                                  nesting=session.declares(NESTED_TOOL_CALLS), older=True):
@@ -857,7 +871,8 @@ class Server:
                     session.studio_resources.opening_load = False
                     await session.commands()
                     if method == "session/load":
-                        snapshot = await self.replay_history(session)
+                        if not session.in_team:
+                            snapshot = await self.replay_history(session)
                         await session.publish_context_usage()
                         await session.save(live=True)
                     await session.publish_recovery_warnings()
