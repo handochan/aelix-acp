@@ -253,6 +253,15 @@ empty text, for which the Host shows no row. The entry keeps its place, so keys,
 pages and forks do not move. A message with anything in front of this opening is
 a message of the user.
 
+**A skill command is shown as it was typed.** For `/skill:<name> <arguments>`
+native stores the whole text of the skill as the user's message. In a replay or
+an older page such a message goes out as the command and its arguments, if it is
+exactly what native makes of it (`runtime/skill_commands.py`). The entry keeps
+its place. The message goes out as it is stored if its text leaves open where
+the user's words begin: the skill or the arguments can hold a line `</skill>` of
+their own. A prompt template (`/<name>`) leaves no mark in the text, so its
+expansion is shown.
+
 When both the offer and per-session native capability are present, assistant
 and tool stream updates carry live metadata when native supplies it. ACP emits
 live user chunks with their end receipt so the host can associate the submitted

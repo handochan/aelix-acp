@@ -44,6 +44,7 @@ from .runtime import (extension_relay, forks, host_bytes, manual_approval, nativ
                       transcript)
 from .runtime.children import NESTED_TOOL_CALLS, nested_only
 from .runtime.image_inputs import visible as visible_images
+from .runtime.skill_commands import typed_command
 
 from .session import CONCURRENT_CONTROLS, LONG_CONTROLS, Session, text_content, tool_call
 from .wire.errors import session_changing
@@ -415,11 +416,17 @@ class Server:
         return updates
 
     def chat_updates(self, session, message, position):
-        """What the chat shows of a stored message. Nothing, so an empty entry, for a prompt the user did not write."""
-        if session.private_host and message.get("role") == "user":
-            first = next(iter(native_history.content_blocks(message)), {})
-            if first.get("type") == "text" and SKILL_PROMPT.match(native_history.string(first.get("text"))):
+        """What the chat shows of a stored message: of a user's, what the user typed.
+
+        That is nothing, so an empty entry, for a prompt that the Host wrote.
+        """
+        blocks = native_history.content_blocks(message) if message.get("role") == "user" else ()
+        if blocks and blocks[0].get("type") == "text":
+            text = native_history.string(blocks[0].get("text"))
+            if session.private_host and SKILL_PROMPT.match(text):
                 return ()
+            if (typed := typed_command(text)) is not None:
+                message = {**message, "content": [{**blocks[0], "text": typed}, *blocks[1:]]}
         return self.native_message_updates(session, message, canonical=True, position=position)
 
     def native_message_updates(self, session, message, *, canonical=False, position=None):
