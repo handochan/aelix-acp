@@ -34,7 +34,8 @@ def unique(call_id, name):
     if call_id.startswith(PREFIX) or _KNOWN.search(call_id):
         return True
     if name:
-        call_id = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", " ", call_id)
+        # A counter can stand right behind the name.
+        call_id = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z])", " ", call_id)
     return any(not _WORD_OR_NUMBER.fullmatch(run) for run in _RUN.findall(call_id))
 
 

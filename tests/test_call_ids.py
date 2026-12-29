@@ -30,6 +30,7 @@ class RuleTests(unittest.TestCase):
         for call_id, name in (
                 ("functions.bash:0", "bash"), ("bash_1", "bash"), ("tool_0_bash", "bash"), ("call_0", "bash"), ("0", "bash"),
                 ("call_0|fc_0", "bash"), (f"functions.{long}:0", long), (f"{long}_12", long), ("functioncalltoolbash1", "bash"),
+                ("getCurrentWeatherForecast0", "getCurrentWeatherForecast"),
                 ("turn_12_message_3_call_0", "bash"), ("call_00000000000000000001", "bash"),
                 # Random, but short or a number.
                 ("call_x7k2m9qa", "bash"), ("VvvODy9mT", "bash"), ("call_function_2831dl5slpwu_1", "bash")):
