@@ -45,6 +45,7 @@ from .runtime.session_instructions import arguments as instruction_arguments, di
 from .runtime.leases import acquire as acquire_lease, lease_path
 from .runtime.subagents import META_KEY as SUBAGENTS_META, SubagentTracker
 from .runtime import child_relay
+from .runtime.call_ids import wire_id
 from .runtime.child_hub import ChildHub
 from .runtime.children import (CHILD_META, END_STATUS, NESTED_TOOL_CALLS, NOTICES, SYNTHETIC_PREFIX, TOOL_STATUS,
                                ChildRoutes, terminal)
@@ -280,6 +281,8 @@ class Session:
         self.tool_origin = None
         self.tool_occurrences = Counter()
         self.pending_tool_results = {}
+        self.call_ids = {}  # The model's id of each call of this turn, to the newest call that has it.
+        self.asked = set()  # The calls of this turn whose consent hook has asked. Each one asks once.
         self.last_stored = None  # The newest native message of the prompt that is running.
         self.context = SessionContext(self)
         self.compaction_recovery_needed = False
@@ -1099,19 +1102,27 @@ class Session:
                          else "agent_message_chunk", "content": {"type": "text", "text": update["delta"]}}
                 await self.native_update(chunk, event, "assistant")
         elif kind in ("tool_execution_start", "tool_execution_update", "tool_execution_end"):
-            call_id = event.get("toolCallId") or event.get("tool_call_id")
+            native_id = event.get("toolCallId") or event.get("tool_call_id")
             name = event.get("toolName") or event.get("tool_name") or "tool"
             if kind == "tool_execution_start":
+                origin = None
+                if self.tool_origin is not None:
+                    # The stored assistant can differ from the live message_end
+                    # payload. Native starts tools in the accepted source order.
+                    origin = {**self.tool_origin, "occurrence": self.tool_occurrences[native_id]}
+                    self.tool_occurrences[native_id] += 1
+                call_id = self.call_ids[native_id] = wire_id(native_id, name, transcript.origin_key(origin))
                 # Aelix emits execution_start before the extension consent hook.
                 self.subagents.tool_started(call_id, name)
-                self.children.call_started(call_id)
+                self.children.call_started(native_id, call_id)
                 call = tool_call(call_id, name, event.get("args") or {}, self.cwd, "pending")
                 known = call_id in self.tools
                 self.tools[call_id] = call
                 self.tool_arrived.set()
                 await self.native_update({"sessionUpdate": "tool_call_update" if known else "tool_call", **call},
-                                         event, "toolResult")
+                                         event, "toolResult", origin=origin)
             else:
+                call_id = self.running_call(native_id, name, event)
                 result = event.get("result") or event.get("partialResult") or event.get("partial_result") or {}
                 failed = event.get("isError", event.get("is_error", False)) or result.get("is_error", result.get("isError", False))
                 update = {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
@@ -1398,7 +1409,13 @@ class Session:
     def transcript_pages(self):
         return self.native_transcript() and transcript.pages_offered(getattr(self.server, "client_capabilities", {}))
 
-    async def native_update(self, update, event, role):
+    def running_call(self, native_id, name, event):
+        """The outgoing id of the call an event is about. Two calls of one answer can share an id, but not a stream."""
+        coordinates = transcript.live(event, "toolResult") if self.native_transcript() else None
+        linked = self.pending_tool_results.get(transcript.stream_key(coordinates)) if coordinates else None
+        return linked[0] if linked else self.call_ids.get(native_id) or wire_id(native_id, name, None)
+
+    async def native_update(self, update, event, role, *, origin=None):
         supported = self.native_transcript()
         coordinates = transcript.live(event, role) if supported else None
         recorded_meta = {}
@@ -1409,12 +1426,6 @@ class Session:
                 recorded_meta[transcript.TOOL_STREAM_META] = coordinates
         if event["type"] == "tool_execution_start" and supported:
             call_id = update["toolCallId"]
-            origin = None
-            if self.tool_origin is not None:
-                # The stored assistant can differ from the live message_end
-                # payload. Native starts tools in the accepted source order.
-                origin = {**self.tool_origin, "occurrence": self.tool_occurrences[call_id]}
-                self.tool_occurrences[call_id] += 1
             if coordinates is not None:
                 self.pending_tool_results[transcript.stream_key(coordinates)] = (call_id, origin)
                 # These children were already known when this execution
@@ -1535,19 +1546,21 @@ class Session:
             if not isinstance(request, dict):
                 return
             async with asyncio.timeout(300):
-                while request.get("toolCallId") not in self.tools:
+                # The hook can be ahead of its call's start event. An earlier call can have the same id.
+                while (call_id := self.call_ids.get(request.get("toolCallId"))) is None or call_id in self.asked:
                     self.tool_arrived.clear()
                     if self.cancelled or self.rpc_closed:
                         return
                     await self.tool_arrived.wait()
-                existing = self.tools[request["toolCallId"]]
+                self.asked.add(call_id)
+                existing = self.tools[call_id]
                 if existing.get("title") != request.get("name") or self.cancelled:
                     return
                 if self.controls.permission_mode == "yolo":
                     allowed = True
                 else:
-                    call = tool_call(request["toolCallId"], request["name"], request["args"], self.cwd)
-                    self.tools[call["toolCallId"]] = call
+                    call = tool_call(call_id, request["name"], request["args"], self.cwd)
+                    self.tools[call_id] = call
                     await self.update({"sessionUpdate": "tool_call_update", **call})
                     if self.cancelled:
                         return
@@ -1574,7 +1587,7 @@ class Session:
                 writer.close()
                 if granted:
                     await self.update({"sessionUpdate": "tool_call_update",
-                                       "toolCallId": request["toolCallId"], "status": "in_progress"})
+                                       "toolCallId": call_id, "status": "in_progress"})
             except (ConnectionError, OSError):
                 pass
             finally:
@@ -1712,8 +1725,8 @@ class Session:
             meta = {CHILD_META: {key: child.get(key) for key in ("id", "epoch", "profile", "jobId", "background")}}
             if nested:
                 parent = child.get("parentToolCallId")
-                meta["parentToolCallId"] = (self.children.card_of(parent) if isinstance(parent, str) and parent
-                                            else SYNTHETIC_PREFIX + child["id"])
+                meta["parentToolCallId"] = (self.children.card_of(parent, (child.get("epoch"), child["id"]))
+                                            if isinstance(parent, str) and parent else SYNTHETIC_PREFIX + child["id"])
             call["_meta"] = meta
             options = [{"optionId": CHILD_APPROVAL_OPTIONS[kind][0], "name": CHILD_APPROVAL_OPTIONS[kind][1], "kind": kind}
                        for kind in CHILD_APPROVAL_OPTIONS if kind in choices]
@@ -2204,6 +2217,8 @@ class Session:
         self.done = asyncio.get_running_loop().create_future()
         self.failure = None
         self.tools.clear()
+        self.call_ids.clear()
+        self.asked.clear()
         self.pending_tool_results.clear()
         self.subagents.clear()  # Per turn; self.children (spawned children's parents) stays.
         try:

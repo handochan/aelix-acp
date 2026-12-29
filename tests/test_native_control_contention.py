@@ -16,7 +16,7 @@ EXECUTABLE = os.environ.get("AELIX_ACP_TEST_AELIX")
 HOLD_SECONDS = os.environ.get("AELIX_ACP_CONTENTION_SECONDS")
 SOURCE = os.environ.get("AELIX_ACP_CONTENTION_SOURCE")
 METRIC = b"control-contention "
-TOOL_ID = "call_control_contention"
+TOOL_ID = "call_7Kq2Vx9Lm4Rt8Wb3Zn6Hd5Yc"
 DELTA = "Fixture delta under contention."
 REQUEST_ID = "control-contention-turn"
 

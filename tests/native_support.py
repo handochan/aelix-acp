@@ -45,6 +45,12 @@ class NativeSessions:
         self.addAsyncCleanup(client.close)
         return client
 
+    def tool_calls(self, request, text, step):
+        """The calls of the model's answer number `step` to a user's text, each an id, a tool and its arguments."""
+        if step or "USE_TOOL" not in text:
+            return []
+        return [(f"call_{len(self.model_requests)}", "read", {"path": str(self.root / "agent/settings.json")})]
+
     async def model(self, reader, writer):
         """Echo the last user text. USE_TOOL asks for one `read` call first, REFUSE is an error."""
         with contextlib.suppress(ConnectionError, asyncio.IncompleteReadError):
@@ -54,11 +60,15 @@ class NativeSessions:
             request = json.loads(await reader.readexactly(int(length)))
             self.model_requests.append(request)
             last = request["messages"][-1]
+            turn = max(index for index, message in enumerate(request["messages"]) if message["role"] == "user")
+            step = sum(message["role"] == "assistant" for message in request["messages"][turn:])
+            calls = self.tool_calls(request, str(request["messages"][turn]["content"]), step)
             delta, stop = {"role": "assistant", "content": f"REPLY {last.get('content')}"}, "stop"
-            if last["role"] == "user" and "USE_TOOL" in str(last["content"]):
-                call = {"name": "read", "arguments": json.dumps({"path": str(self.root / "agent/settings.json")})}
+            if calls:
                 delta, stop = {"role": "assistant", "content": "CHECKING", "tool_calls": [
-                    {"index": 0, "id": f"call_{len(self.model_requests)}", "type": "function", "function": call}]}, "tool_calls"
+                    {"index": index, "id": call_id, "type": "function",
+                     "function": {"name": name, "arguments": json.dumps(arguments)}}
+                    for index, (call_id, name, arguments) in enumerate(calls)]}, "tool_calls"
             elif last["role"] == "tool":
                 delta["content"] = "REPLY after the tool"
             frames = [{"index": 0, "delta": delta, "finish_reason": None}, {"index": 0, "delta": {}, "finish_reason": stop}]

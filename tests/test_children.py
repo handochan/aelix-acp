@@ -20,6 +20,7 @@ from aelix_acp.runtime.store import history
 from aelix_acp.runtime.subagents import MAX_CHILDREN as MAX_SUBAGENTS, META_KEY
 from aelix_acp.wire.errors import TURN_FAILED_AFTER_DISPATCH
 from aelix_acp.wire.process import terminate_owned
+from support import fake_ids_are_unique as setUpModule  # noqa: F401
 
 EPOCH = "e1"
 
@@ -156,7 +157,7 @@ class RoutesTests(unittest.TestCase):
         routes = ChildRoutes()
         raws = [f"{index:03d}" + "x" * 200 for index in range(MAX_CHILDREN + 2)]
         for raw in raws:
-            routes.call_started(raw)
+            routes.call_started(raw, raw)
         self.assertEqual(len(routes.aliases), MAX_CHILDREN)
         self.assertEqual(routes.card_of(wire_call_id(raws[0])), wire_call_id(raws[0]))  # dropped: no card
         self.assertEqual(routes.card_of(wire_call_id(raws[-1])), raws[-1])

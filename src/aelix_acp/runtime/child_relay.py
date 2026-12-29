@@ -335,7 +335,7 @@ class ChildBinding:
             return answer
         try:
             snapshot = {"epoch": short_name(answer["epoch"]),
-                        "children": [self.row(row) for row in answer["children"]],
+                        "children": [self.row(row, answer["epoch"]) for row in answer["children"]],
                         "childApprovals": self.session.child_approvals,
                         "notice": {"requestId": self.wake.key} if self.wake.key and self.sends(NOTICE) else None}
         except (KeyError, TypeError, ValueError, ProtocolError):
@@ -345,12 +345,12 @@ class ChildBinding:
         self.relay.purge_list_snapshots()
         return self.cut_page(ListPage(uuid.uuid4().hex, snapshot, (LIST, snapshot["epoch"]), MAX_PAGE_ROWS, 0))
 
-    def row(self, row):
+    def row(self, row, epoch):
         """The seven S3 fields of a native row. One word outside the vocabulary voids the snapshot."""
         if not valid_row(row):
             raise ValueError("Invalid child row")
-        # Native hashes a long call id. The client knows the card by the id ACP sent.
-        parent = self.session.children.card_of(row["parentToolCallId"])
+        # Native names the call by the model's id, a long one hashed. The client knows the card by the id ACP sent.
+        parent = self.session.children.card_of(row["parentToolCallId"], (epoch, row["id"]))
         return {**{field: row[field] for field in ROW_FIELDS}, "parentToolCallId": parent}
 
     def cut_page(self, page):
