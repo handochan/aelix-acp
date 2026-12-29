@@ -1428,7 +1428,8 @@ class Session:
         if event["type"] == "tool_execution_start" and supported:
             call_id = update["toolCallId"]
             if coordinates is not None:
-                self.pending_tool_results[transcript.stream_key(coordinates)] = (call_id, origin)
+                native_id = event.get("toolCallId") or event.get("tool_call_id")
+                self.pending_tool_results[transcript.stream_key(coordinates)] = (call_id, native_id, origin)
                 # These children were already known when this execution
                 # started. Their late progress can enter the live raw-ID
                 # rollup but belongs outside this occurrence on replay.
@@ -1458,7 +1459,7 @@ class Session:
         elif role == "toolResult":
             linked = self.pending_tool_results.pop(transcript.stream_key(coordinates), None)
             if linked and coordinates["status"] == "stored":
-                self.live_history.append(transcript.recorded_result(*linked, coordinates))
+                self.live_history.append(transcript.recorded_result(*linked[1:], coordinates))
         if not self.transcript_enabled():
             return
         if role == "user":
