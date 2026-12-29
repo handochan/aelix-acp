@@ -259,8 +259,9 @@ an older page such a message goes out as the command and its arguments, if it is
 exactly what native makes of it (`runtime/skill_commands.py`). The entry keeps
 its place. The message goes out as it is stored if its text leaves open where
 the user's words begin: the skill or the arguments can hold a line `</skill>` of
-their own. A prompt template (`/<name>`) leaves no mark in the text, so its
-expansion is shown.
+their own. A message in which a person wrote exactly this form, such as a pasted
+block with changed text, cannot be told apart and is shown as a command too. A
+prompt template (`/<name>`) leaves no mark in the text, so its expansion is shown.
 
 When both the offer and per-session native capability are present, assistant
 and tool stream updates carry live metadata when native supplies it. ACP emits
