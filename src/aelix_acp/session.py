@@ -54,6 +54,8 @@ PACKAGE = Path(__file__).resolve().parent
 KINDS = {"read": "read", "grep": "search", "find": "search", "ls": "read",
          "write": "edit", "edit": "edit", "bash": "execute", "aelix_status": "read",
          "analytics_status": "read", "analytics_query": "read"}
+# The MCP server that Studio's Host gives to the agents of a Team. It accepts no other one with this name.
+TEAM_SERVER = "aionui-team"
 # Native history selectors. A launch prefix must not bypass session/load.
 SESSION_SELECTORS = ("--session", "--resume", "-r", "--continue", "-c", "--fork", "--no-session")
 NATIVE_ROUTE_ARGUMENTS = frozenset({
@@ -741,6 +743,15 @@ class Session:
         """
         return self.agents_enabled and not self.client_mcp
 
+    @property
+    def in_team(self):
+        """Whether this is an agent of a Studio Team, so that native's messages are not what its chat shows.
+
+        The Host puts instructions around the words of the user and wakes the agent with notices of its own. It
+        keeps the chat itself. This session offers it no transcript, and a load brings no history.
+        """
+        return any(isinstance(server, dict) and server.get("name") == TEAM_SERVER for server in self.client_mcp)
+
     async def configure_mcp(self, servers, *, before_write=None):
         before = await self.rpc("aelix_control", method="resources/list", params={})
         active = before.get("activeTools", [])
@@ -836,7 +847,7 @@ class Session:
 
     def selectors(self):
         result = self.controls.selectors()
-        if self.native_transcript():
+        if self.native_transcript() and not self.in_team:
             result["_meta"][transcript.CAPABILITY] = transcript.VERSION
         if self.recovery_warnings:
             result["_meta"]["aelix/recoveryWarnings"] = self.recovery_warnings
@@ -1405,7 +1416,8 @@ class Session:
         return transcript.supported(self.controls.capabilities)
 
     def transcript_enabled(self):
-        return self.native_transcript() and transcript.offered(getattr(self.server, "client_capabilities", {}))
+        return (self.native_transcript() and not self.in_team
+                and transcript.offered(getattr(self.server, "client_capabilities", {})))
 
     def transcript_pages(self):
         return self.native_transcript() and transcript.pages_offered(getattr(self.server, "client_capabilities", {}))

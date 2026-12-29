@@ -226,6 +226,21 @@ Each successful `session/new` or `session/load` with a supporting native worker
 reports `_meta["aelix/transcriptCapability"] = {"version":1}`. Its absence
 indicates legacy behavior for that session. The session capability is distinct
 from the completed snapshot marker, which appears only after canonical replay.
+
+**An agent of a Team offers no transcript.** Native has what the agent got, and
+in a Studio Team that is not what the chat shows: the Host puts the Team's
+instructions around the words of the user, and wakes the agents with notices of
+its own. A projection of native's history would show these texts instead of the
+user's messages, and drop the messages it cannot match. The Host has the right
+rows itself. So a session whose request names the MCP server `aionui-team`,
+which the Host reserves for its Teams, reports no `aelix/transcriptCapability`,
+its live updates carry no transcript coordinates, and `session/load` brings no
+history (`Session.in_team`). ACP still records the coordinates, so the same
+native session opened as an ordinary chat has its transcript.
+`_aelix/transcript/page` still answers, for a Team chat that an earlier adapter
+has filled from a transcript. A turn that a terminal client makes in such a
+session does not appear in the Team's chat.
+
 When both the offer and per-session native capability are present, assistant
 and tool stream updates carry live metadata when native supplies it. ACP emits
 live user chunks with their end receipt so the host can associate the submitted

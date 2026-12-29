@@ -861,7 +861,8 @@ class Server:
                     session.studio_resources.opening_load = False
                     await session.commands()
                     if method == "session/load":
-                        snapshot = await self.replay_history(session)
+                        if not session.in_team:
+                            snapshot = await self.replay_history(session)
                         await session.publish_context_usage()
                         await session.save(live=True)
                     await session.publish_recovery_warnings()
