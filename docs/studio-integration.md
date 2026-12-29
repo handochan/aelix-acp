@@ -239,7 +239,9 @@ history (`Session.in_team`). ACP still records the coordinates, so the same
 native session opened as an ordinary chat has its transcript.
 `_aelix/transcript/page` still answers, for a Team chat that an earlier adapter
 has filled from a transcript. A turn that a terminal client makes in such a
-session does not appear in the Team's chat.
+session does not appear in the Team's chat. A load also ends no step there that
+was running when the Host was closed, as the replay does for other chats. Its
+stored status stays `in_progress`, and the client decides how to show it.
 
 **A skill the model asked for is no message of the user.** When an answer holds
 `[LOAD_SKILL: <name>]`, Studio's Host sends the text of the skill as the next
