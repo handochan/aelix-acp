@@ -241,6 +241,16 @@ native session opened as an ordinary chat has its transcript.
 has filled from a transcript. A turn that a terminal client makes in such a
 session does not appear in the Team's chat.
 
+**A skill the model asked for is no message of the user.** When an answer holds
+`[LOAD_SKILL: <name>]`, Studio's Host sends the text of the skill as the next
+prompt of the same turn, and stores no row for it. In a replay or an older page
+for Studio's Host (a client with `aelix/hostBytes`), a stored user message whose
+text begins with the Host's opening, `[Skill: <name>]` and then the line
+`Skill root (resolve every relative path in this body against it): `, has an
+empty text, for which the Host shows no row. The entry keeps its place, so keys,
+pages and forks do not move. A message with anything in front of this opening is
+a message of the user.
+
 When both the offer and per-session native capability are present, assistant
 and tool stream updates carry live metadata when native supplies it. ACP emits
 live user chunks with their end receipt so the host can associate the submitted
